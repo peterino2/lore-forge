@@ -1,0 +1,11 @@
+/target
+/data
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/.lore
+/run
+/desktop/target
+/desktop/zig-out
+/desktop/.zig-cache
+.zig-cache

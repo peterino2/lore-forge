@@ -1,0 +1,25 @@
+[package]
+name = "lore-forge"
+description = "Accounts, sign-in, per-repository tokens and a forge UI for Epic's Lore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+forge-id.workspace = true
+forge-lore.workspace = true
+forge-store.workspace = true
+forge-web.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

@@ -1,9 +1,10 @@
 # Lore integration
 
-Status: design, nothing built. Last updated 2026-11-25.
+Status: phase 1 integration verified end to end. Last updated 2026-11-25.
 
 Facts here were checked against Lore's `main` at commit `6b12f00` (2026-11-25), workspace
-version `0.14.1-nightly`. Lore is pre-1.0, so re-check before relying on them.
+version `0.14.1-nightly`, and the release-specific facts against the v0.14.0 release, which
+`lore.lock` pins. Lore is pre-1.0, so re-check before relying on them.
 
 ## Minimum Lore version
 
@@ -78,7 +79,7 @@ cannot. lore-forge must be up first.
 
 | Need | Lore surface | Verified |
 | --- | --- | --- |
-| Browse trees, history, diffs | `lore.thin_client.v1.ThinClientService`: `RevisionTree`, `RevisionInfo`, `RevisionDiff`, `ContentDiff` | Proto read |
+| Browse trees, history, diffs | `lore.thin_client.v1.ThinClientService`: `RevisionTree`, `RevisionInfo`, `RevisionDiff`; `RevisionService.BranchList`, `RevisionList`; `RepositoryService.RepositoryGet`; HTTP content | Verified end to end; see "Reading repositories" |
 | Download file content | HTTP `/v1/repository/{id}/content/{address}`, plus presigned URLs | Routes read |
 | Activity, webhooks, CI triggers | `NotificationService.Subscribe`. Events: branch created, pushed, deleted; resource locked, unlocked; obliterate | Proto read; `[notification] mode = "local"` is the default |
 | Locks | `LockService`: `Lock`, `Query`, `Status`, `Unlock`, `AdminLock` | Proto read |
@@ -101,6 +102,16 @@ token permissions instead (see [forge-features.md](forge-features.md)).
 ## Services lore-forge provides to Lore
 
 Both are defined in `lore-proto/proto/lore/user/v1/user.proto` and reached through `user_url`.
+
+Verified in `docs/reference/lore-server-config.md`, `lore-server/src/authnz/auth.rs` and
+`lore-transport/src/auth/ucs_auth.rs`:
+
+- Both services are served at the **same** `user_url`.
+- They are **gRPC**. `loreserver` dials `user_url` with tonic; accepted schemes are
+  `ucs-auth`, `https` and `http`, with TLS used for `https`. So lore-forge must serve gRPC
+  (HTTP/2) as well as its web pages, and a reverse proxy in front of it must pass gRPC through.
+- **Lore clients call `UserService` at `user_url` too**, not only `loreserver`, so it must be
+  reachable from wherever the CLI runs. Without `user_url`, clients show raw user IDs as names.
 
 ### RepositoryRegistryService
 
@@ -153,16 +164,96 @@ Both are defined in `lore-proto/proto/lore/user/v1/user.proto` and reached throu
 - **Forks.** Lore's roadmap lists forks as "later, exploring", so change requests are
   branch-based.
 
+## Verified end to end
+
+`scripts/e2e-lore.sh` runs an unmodified `loreserver` and `lore` CLI against lore-forge, using
+the configuration `lore-forge loreserver-config` generates. By default it uses the official
+release pinned in `lore.lock`. As of 2026-11-25 it passes against the **v0.14.0 release**. An
+earlier version of the test, which read claims with `--with-claims`, passed against a source
+build of `6b12f00`. Whether `main` still has `--with-access-token` is unchecked. Together these
+verify:
+
+- `loreserver` starts against lore-forge's discovery document and ES256 JWKS.
+- `lore auth login` completes the device grant through lore-forge's approval page, over plain
+  http on localhost (the client allows loopback http).
+- `lore repository create`, `commit`, `push` and `clone` work with exchanged
+  repository-scoped tokens, and the token Lore stores carries the `resources` claim.
+- `lore repository list` is answered by the registry's `RepositoryList`.
+- `lore auth info` resolves the user's display name through `UserService`.
+  `--with-access-token` prints the stored repository token, whose payload the test checks.
+  (`--with-claims` exists on `main` but not in v0.14.0.)
+- A second user is refused create in another's namespace, clone and listing.
+- `lore auth login --token-type api-key` (token from `LORE_TOKEN`) logs in through token
+  exchange with a lore-forge API token; the CLI sends the type `api-key` verbatim.
+- `lore auth login --client-id <service account>` (secret from `LORE_CLIENT_SECRET`) logs in
+  with the client credentials grant. A service account without a grant is refused clone; after
+  a grant it clones.
+- `lore auth logout` reaches the revocation endpoint.
+- `loreserver`'s ports can be moved with `[server.quic]`, `[server.grpc]` and `[server.http]`
+  `port` settings; the test uses this (`LORE_PORT`) to run beside a deployment from `run/`.
+- How refusals surface: the registry's `INVALID_ARGUMENT` message reaches the CLI verbatim;
+  `NOT_FOUND` is reported by `loreserver` as `FAILED_PRECONDITION` "A required Auth entity was
+  not found"; `PERMISSION_DENIED` and an exchange `invalid_target` both show as "Not
+  authorized to access repository".
+
+## Release binaries
+
+Verified against the v0.14.0 GitHub release:
+
+- Each release publishes `lore-<version>-<target>.tar.gz` and `loreserver-<version>-<target>.tar.gz`
+  for `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, plus
+  Windows and `-debug` variants. There is no Intel macOS build.
+- GitHub records a SHA-256 for every asset, which `scripts/fetch-lore.sh --pin` copies into
+  `lore.lock`.
+- Binaries sit at the archive root. The `loreserver` archive also holds sample configuration
+  in `config/`, which the fetch script keeps as `config-examples/`.
+- `loreserver` has its defaults compiled in. A config directory holding only the generated
+  `forge.toml` is enough. The public QUIC endpoint listens on `0.0.0.0:41337`. Without
+  `[server.quic.certificate]`, it generates a self-signed certificate on every start.
+- On macOS the `lore` CLI stores the key for its token store in the keychain
+  (`tokenstore_encryption_key`). Each process asks for access until "Always Allow" is chosen.
+- v0.14.0's `user.proto` differs from `6b12f00` only in comments, so the vendored proto matches.
+
+## Reading repositories
+
+Read in Lore's source at `6b12f00` (the protos are identical in v0.14.0 apart from comments)
+and confirmed by `scripts/e2e-lore.sh` against the v0.14.0 release:
+
+- The public gRPC endpoint (`[server.grpc]`, port 41337 over TCP) is plaintext HTTP/2 when it
+  has no certificate; there is no self-signed fallback as for QUIC. The CLI uses gRPC for
+  revision calls whatever the URL scheme.
+- Partition-scoped calls (`RevisionService`, `ThinClientService`, `StorageService`) need
+  `authorization: Bearer <token>` and the repository ID as 16 raw bytes under
+  `lore-partition-bin` and `urc-repository-id-bin` (the CLI sends both). The token must be
+  repository-scoped: a login token matches no `resources` entry and is refused. Every read
+  call needs only `read`.
+- `RepositoryGet` returns the default branch, fixed at creation (`main` is only the default
+  name).
+- `BranchList` streams branches; `latest` is the tip's signature.
+- `RevisionList` returns at most 100 revisions newest first, following first parents, with
+  paging signatures. Its items carry no message, author or parents; `RevisionInfo` does.
+- `RevisionTree` takes a path prefix and a depth and can attribute each entry to the revision
+  that last changed it. `RevisionDiff` streams changes between two signatures.
+- `ContentDiff` is unimplemented: it answers `UNIMPLEMENTED`.
+- File content is served decoded on the HTTP port (41339) at
+  `GET /v1/repository/<id hex>/content/<hash hex>[-<context hex>]` with the same bearer token,
+  and honours `Range`. The HTTP endpoint is plaintext.
+- `lore branch merge <branch>` commits the merge itself, with no message.
+- Timestamps in `Revision` are milliseconds.
+
 ## Unverified
 
 - How `BranchPush` with `fast_forward_merge` reports a conflict.
 - Whether a repository can be renamed, which decides whether namespaces can be renamed.
 - Whether identical content is deduplicated across repositories or only within one.
-- The exact form of `user_url` and whether both services must share one endpoint.
 - Whether `NotificationService.Subscribe` is reachable by an external subscriber in the default
   `local` mode, and what permission it needs.
-- What `loreserver` itself checks on repository create beyond asking the registry.
+- What `loreserver` itself checks on repository create beyond asking the registry, other than
+  the error mapping above.
 - How stable `ThinClientService` is between releases.
+- Whether a TreeNode in a linked repository can be read with a token for the parent
+  repository, or needs one for the linked repository.
+- Paging `RevisionList` with `signature_backward`; the browser does not page yet.
 
 ## Upstream files worth reading
 

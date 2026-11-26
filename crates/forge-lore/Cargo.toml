@@ -1,0 +1,30 @@
+[package]
+name = "forge-lore"
+description = "lore-forge's side of Lore's protocols: the user directory and repository registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+forge-access.workspace = true
+forge-id.workspace = true
+forge-store.workspace = true
+prost.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tonic = { workspace = true, features = ["channel"] }
+tonic-prost.workspace = true
+tonic-types.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+tonic-prost-build.workspace = true
+
+[dev-dependencies]
+forge-store = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,33 @@
+[package]
+name = "forge-id"
+description = "Accounts, sessions and the OpenID Connect issuer Lore trusts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aes-gcm.workspace = true
+argon2.workspace = true
+base64.workspace = true
+forge-access.workspace = true
+forge-store.workspace = true
+getrandom.workspace = true
+p256.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+forge-store = { workspace = true, features = ["testing"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,31 @@
+[package]
+name = "forge-web"
+description = "lore-forge's HTTP server: the issuer endpoints, server-rendered pages and JSON API"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+forge-access.workspace = true
+forge-id.workspace = true
+forge-lore.workspace = true
+forge-store.workspace = true
+maud.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tokio-stream.workspace = true
+tonic.workspace = true
+base64.workspace = true
+forge-store = { workspace = true, features = ["testing"] }
+tower.workspace = true
+
+[lints]
+workspace = true

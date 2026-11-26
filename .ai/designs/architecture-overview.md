@@ -1,6 +1,7 @@
 # Architecture overview
 
-Status: design, nothing built. Last updated 2026-11-25.
+Status: phase 1 walking skeleton built and verified against a real `loreserver`. Last updated
+2026-11-25.
 
 ## What lore-forge is
 
@@ -68,11 +69,14 @@ repository creates and deletes, and user name lookups.
 
 One cargo workspace, built as a modular monolith. Crate names are provisional.
 
+Built so far: `forge-store`, `forge-access`, `forge-id`, `forge-lore`, `forge-web` and the
+`lore-forge` binary. `forge-core` and `forge-events` come with phases 2 and 3.
+
 | Crate | Responsibility | Design document |
 | --- | --- | --- |
 | `forge-id` | Accounts, sessions, provider linking, the token issuer | [accounts-and-sign-in.md](accounts-and-sign-in.md), [token-issuer.md](token-issuer.md) |
 | `forge-access` | Namespaces, orgs, teams, grants, role presets, the Lore registry service | [namespaces-and-access.md](namespaces-and-access.md) |
-| `forge-lore` | Typed client for `loreserver` (gRPC and HTTP), minting on-behalf tokens. The only crate that depends on Lore's protocol definitions | [lore-integration.md](lore-integration.md) |
+| `forge-lore` | Lore's protocols: serves `UserService` and `RepositoryRegistryService`, generates the `loreserver` config; later a typed client for `loreserver`. The only crate that depends on Lore's protocol definitions | [lore-integration.md](lore-integration.md) |
 | `forge-core` | Change requests, reviews, comments, landing | [forge-features.md](forge-features.md) |
 | `forge-events` | Lore notification subscriber: activity feed, webhooks | [forge-features.md](forge-features.md) |
 | `forge-web` | HTTP server, templates, JSON API | [web-ui.md](web-ui.md) |
@@ -80,6 +84,14 @@ One cargo workspace, built as a modular monolith. Crate names are provisional.
 
 There is no separate worker process. Landing a change is a single call to `loreserver`, so
 background work runs as tasks inside the one binary.
+
+### Desktop client
+
+A separate tree, `desktop/`, holds the client side: `forge-service` (a per-user Rust service
+that drives Lore through liblore and runs policies such as autosync), `forge-desktop` (a C++
+tray application, Dear ImGui on vendored UHDK) and later `forge-tui`. The frontends talk to
+the service over a local socket. It has its own Cargo workspace and `zig build`, so the server
+never needs Zig. See [desktop-client.md](desktop-client.md).
 
 ## Decisions
 
@@ -96,20 +108,54 @@ background work runs as tasks inside the one binary.
 | Landing | Per-branch choice between review-gated and direct push | Owner |
 | Permission source | Grants managed in lore-forge, optional mapping from GitHub teams and Discord roles later | Recommended; owner had no preference |
 | Deployment | `loreserver` as a separate process; lore-forge generates its auth config | Recommended; owner had no preference |
+| Lore binaries | The official release pinned with SHA-256 in `lore.lock`, fetched into `.lore/`; `scripts/start.sh` runs a whole deployment from `run/` | Owner, 2026-11-25 |
+| Desktop client | A per-user client service (Rust, liblore) with a C++ Dear ImGui tray GUI (pixel-art look) on vendored UHDK and a later Rust TUI as frontends, in `desktop/` | Owner, 2026-11-25; details in [desktop-client.md](desktop-client.md) |
 | Audience | A self-hosted instance for one studio or community | Assumed; owner had no preference |
 | Per-repo tokens | Use Lore's per-repository token mode from the start | Recommended, not explicitly confirmed |
-| Identity in Lore history | A stable internal user ID, with names resolved through lore-forge | Recommended, not explicitly confirmed |
+| Identity in Lore history | A stable internal user ID, with names resolved through lore-forge | Owner, 2026-11-25 |
+| Database library | `sqlx` with its built-in migrations | Owner, 2026-11-25 |
+| Templates and interactivity | maud and vendored htmx | Owner, 2026-11-25 |
+| Phase 1 order | Walking skeleton first: store, keys, issuer grants and registry, tested against a real `loreserver`; full account UI after | Owner, 2026-11-25 |
 | Who may create orgs | An owner setting, defaulting to instance admins only | Defaulted, not confirmed |
+| Web UI look | The desktop client's pixel style: VGA font, Sweetie 16 palette | Owner, 2026-11-25 |
+| Passkeys | Dropped for now; possibly later | Owner, 2026-11-25 |
+| Service accounts | `users` rows of kind `service`, named `<owner>.<name>`, logging in with client credentials | Implementation choice |
+| Browser reads | As the viewer, with a one-minute read-only repository token per page view; file diffs computed in lore-forge because Lore's `ContentDiff` is unimplemented | Implementation choice |
+| Browser layout | FILES, GRAPH and TREE, as in the desktop explorer | Owner, 2026-11-25 |
+| Provider sign-in testing | Built and tested against an in-process fake; the owner registers real apps later | Owner, 2026-11-25 |
+| Token lifetimes | Login token 1 h, scoped 5 min, CLI login 30 d idle / 90 d max | Defaulted, not confirmed |
+| Ports | Pages, issuer and Lore's gRPC directory share one port, routed by content type | Implementation choice |
+| Revocation speed | Token exchange checks the CLI login is live, so revoking a login ends repository access within five minutes | Implementation choice |
 
 ## Phases
 
 1. **Identity.** `lore auth login` works end to end: accounts, provider sign-in, the issuer,
    namespaces, grants, per-repository tokens. Everything else depends on this.
+   - **Done (walking skeleton):** store and migrations, ES256 keys, discovery, JWKS, device
+     grant, refresh with rotation, token exchange, revocation, the registry and user directory
+     over gRPC, setup, password sign-in and device approval pages. Verified by
+     `scripts/e2e-lore.sh` against the Lore v0.14.0 release. `scripts/start.sh` starts a
+     deployment from this repository alone.
+   - **Done (accounts, milestone A):** signup modes and invite keys; GitHub, Discord and Google
+     sign-in and linking (tested against a fake provider); session and CLI-login lists;
+     organisation, team, member and grant pages; service accounts with the client credentials
+     grant; API tokens, API-key login and a first JSON API; key rotation from the UI and the
+     `rotate-signing-key` command; sign-in rate limiting; the admin pages; the pixel restyle.
+     API-key and client credentials logins are in the e2e test.
+   - **Remaining:** a first sign-in against each real provider. Passkeys are dropped for now.
 2. **Read-only forge.** Repository list, file browser, history, diffs, locks, activity feed.
+   - **Done (browser, milestone B):** FILES, GRAPH and TREE tabs and a revision page with
+     diffs, read from `loreserver` as the viewer. Verified by unit tests against an in-process
+     fake and by `scripts/e2e-lore.sh` against the Lore v0.14.0 release, including a branch and
+     a merge.
+   - **Remaining:** history paging, downloads, locks, activity feed.
 3. **Collaboration.** Branch-based change requests, reviews, comments, gated landing.
 4. **Integrations.** Webhooks, Discord notifications, CI status checks, API tokens for CI.
 5. **Game-development specifics.** Asset previews (textures, `.uasset` thumbnails), lock
    management.
+
+The desktop client has its own milestones, in [desktop-client.md](desktop-client.md). Milestone
+1, the GUI and tray shell over a stub service, is done.
 
 ## Things to keep in mind
 

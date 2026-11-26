@@ -1,6 +1,8 @@
 # Namespaces and access
 
-Status: design, nothing built. Last updated 2026-11-25.
+Status: built for phase 1: namespaces, organisations, members, teams, grants and their pages,
+the registry rules, service accounts. GitHub and Discord mapping is not. Last updated
+2026-11-25.
 
 ## Namespaces
 
@@ -51,14 +53,19 @@ same rules as creating a repository in the web UI.
 | --- | --- |
 | Create a repository in a personal namespace | That user |
 | Create a repository in an organisation | Members the organisation allows (owners by default) |
-| Create an organisation | An instance setting. Defaulted to instance admins only; not yet confirmed |
+| Create an organisation | The owner's `orgs.create` setting: instance admins (the default) or everyone. The creator becomes its owner. The default is not yet confirmed |
 
 ## Organisations and teams
 
 - **Members** belong to an organisation with an organisation role: owner or member.
 - **Teams** are named groups of members within one organisation.
 - **Base permission:** an organisation may give all its members a default role on all its
-  repositories (for example Reader), or none.
+  repositories (for example Reader), or none. Owner cannot be a base permission.
+- An organisation always keeps at least one owner: the last one cannot be demoted or removed.
+- Only members can join a team; removing a member from the organisation removes them from
+  its teams. Deleting a team deletes its grants.
+- Organisation owners manage members, teams, settings and service accounts at
+  `/orgs/<org>/...`. Members see the organisation's members and teams.
 
 ## Role presets
 
@@ -70,15 +77,19 @@ Permissions are presented as presets that map onto Lore's actions.
 | Writer | `write` | Push to unprotected branches, take locks |
 | Maintainer | `write`, `set-protected` | Also protect and unprotect branches |
 | Admin | `write`, `admin` | Also release others' locks, manage the repository |
-| Owner | `owner` | Also delete the repository |
+| Owner | `write`, `owner` | Also delete the repository |
 
-Notes:
+Verified in Lore's source at `6b12f00` (`lore-server/src/grpc/mod.rs`,
+`lore-server/src/grpc/lock_service.rs`, `lore-server/src/authnz/resource_grants_authorizer.rs`):
 
-- In Lore, any grant on a repository implies `read`.
-- The mapping of `admin` and `owner` to specific operations is taken from Lore's
-  documentation: branch protection needs `owner`, `admin` or `set-protected`; repository delete
-  needs `owner` or `admin`. The table above should be re-checked against Lore's enforcement
-  points before implementation.
+- **Actions are checked literally; none implies another**, except that any grant implies
+  `read`. So `owner` does not include `write`, which is why Owner lists both.
+- Every "administer the repository" check accepts `owner` **or** `admin`: releasing others'
+  locks, protecting branches (which `set-protected` also allows), and deleting the repository.
+- Pushes and branch changes need `write`; a push to a protected branch also needs
+  `push-protected`.
+- Lore itself would let an Admin delete a repository. lore-forge's registry refuses the
+  unregister unless the caller has Owner, so in practice only Owner deletes.
 
 ### Advanced view
 
@@ -99,7 +110,10 @@ account can be given it explicitly. See [forge-features.md](forge-features.md).
 
 A grant gives a subject a preset, plus optional extra actions, on a repository.
 
-- **Subjects:** a user, a team, or a service account.
+- **Subjects:** a user, a team, or a service account (which is a user row, so it is granted
+  by its `<owner>.<name>` username).
+- **Who manages them:** holders of the `admin` action on the repository (the Admin and Owner
+  presets) on its Access page. Only Owner holders can grant Owner. Every change is audited.
 - **Sources of a user's access to a repository**, combined by union:
   1. the repository is in their personal namespace (Owner);
   2. their organisation role and the organisation's base permission;

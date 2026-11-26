@@ -1,24 +1,42 @@
 # Forge features
 
-Status: design, nothing built. Last updated 2026-11-25.
+Status: the repository browser (phase 2) is built; locks and the rest are design only. Last
+updated 2026-11-25.
 
 These are phases 2 to 5 and are designed in less detail than identity. Each section says what
 Lore provides for it; see [lore-integration.md](lore-integration.md) for what was verified.
 
 ## Repository browser (phase 2)
 
+Built, with the desktop explorer's three tabs (`crates/forge-web/src/pages/browse.rs`):
+
 - **Repository list** per owner, and a dashboard of the repositories a user can reach.
-- **File browser:** directory listings and file views at any branch or revision.
-- **History:** revisions on a branch, with author names resolved by lore-forge.
-- **Diffs:** between two revisions, and per file.
-- **Downloads** through presigned URLs.
+- **FILES:** directory listings at a branch tip or any revision, each entry with the revision
+  that last changed it; file views with line numbers. Text up to 512 KiB is shown; binary
+  files are named as such.
+- **GRAPH:** the revision DAG across branches (the newest 50 revisions of up to 12 branches),
+  drawn with the desktop's lane layout as one SVG per row. Branch heads are tagged; merges are
+  hollow. Revisions are ordered so a child always precedes its parents, newest first.
+- **TREE:** branches, the open branch's newest 50 revisions, and the open revision's changes.
+  What is open is in the URL, so it needs no script.
+- **One revision:** message, author, parents, the changed files, and unified diffs of up to
+  30 text files of up to 256 KiB each.
 
-Backed by Lore's read-only `ThinClientService` (`RevisionTree`, `RevisionInfo`,
-`RevisionDiff`, `ContentDiff`) and its HTTP content routes. A deployment can run a second,
-read-only `loreserver` that mounts only that service, to keep browsing load off the main
-server.
+Not built yet: paging further back than the newest revisions, diffs between two arbitrary
+revisions, downloads, and entries inside linked repositories (shown, not opened).
 
-All reads are made as the browsing user; see [web-ui.md](web-ui.md).
+**How it reads Lore.** Each page view gets a token from `Issuer::browse_token`: scoped to the
+repository, carrying only `read`, valid one minute, refused if the viewer cannot read. With
+it, lore-forge calls `loreserver`'s `RepositoryService.RepositoryGet` (default branch),
+`RevisionService.BranchList` and `RevisionList`, `ThinClientService.RevisionInfo`,
+`RevisionTree` and `RevisionDiff`, and fetches file content from loreserver's HTTP endpoint.
+`ContentDiff` is unimplemented in Lore, so lore-forge diffs file content itself (`similar`).
+`RevisionList` gives no messages or parents, so each listed revision costs one `RevisionInfo`
+call, 16 at a time. See [lore-integration.md](lore-integration.md) for what was verified.
+
+The endpoints are set with `LORE_FORGE_LORE_GRPC_URL` (default `http://127.0.0.1:41337`) and
+`LORE_FORGE_LORE_HTTP_URL` (default `http://127.0.0.1:41339`). A deployment can point them at
+a second, read-only `loreserver` to keep browsing load off the main server; that is untested.
 
 ## Locks (phase 2, extended in phase 5)
 

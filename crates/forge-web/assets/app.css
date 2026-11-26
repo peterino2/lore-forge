@@ -1,0 +1,315 @@
+/* lore-forge: the same pixel-art look as forge-desktop. IBM VGA 8x16 at whole multiples of
+   16px, the Sweetie 16 palette, hard edges, bevelled buttons and hard drop shadows. */
+
+@font-face {
+  font-family: "VGA";
+  src: url("/static/vga-8x16.ttf") format("truetype");
+  font-display: block;
+}
+
+:root {
+  --ink: #1a1c2c;
+  --panel: #333c57;
+  --raised: #566c86;
+  --muted: #94b0c2;
+  --paper: #f4f4f4;
+  --forge: #ef7d57;
+  --spark: #ffcd75;
+  --green: #38b764;
+  --red: #b13e53;
+  --blue: #41a6f6;
+  --shadow: #0d0e16;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html {
+  font-family: "VGA", ui-monospace, Menlo, monospace;
+  font-size: 16px;
+  line-height: 20px;
+  -webkit-font-smoothing: none;
+  -moz-osx-font-smoothing: unset;
+  font-smooth: never;
+  text-rendering: optimizeSpeed;
+}
+
+body { margin: 0; background: var(--ink); color: var(--paper); min-height: 100vh; display: flex; flex-direction: column; }
+
+a { color: var(--blue); text-decoration: none; }
+a:hover { color: var(--spark); text-decoration: underline; }
+
+h1, h2, h3 { font-weight: normal; margin: 0; }
+h1 { font-size: 32px; line-height: 40px; margin-bottom: 16px; }
+h2 { font-size: 16px; text-transform: uppercase; color: var(--spark); margin: 24px 0 8px; }
+h2:first-child { margin-top: 0; }
+p { margin: 0 0 12px; }
+code, pre, kbd { font-family: inherit; font-size: inherit; }
+code { color: var(--spark); }
+pre { background: var(--ink); border: 2px solid var(--raised); padding: 8px 12px; margin: 0 0 12px; overflow-x: auto; white-space: pre; }
+strong { font-weight: normal; color: var(--spark); }
+hr, .rule { border: 0; border-top: 2px dotted var(--raised); margin: 16px 0; }
+
+.muted { color: var(--muted); }
+.warn { color: var(--spark); }
+.big { font-size: 32px; line-height: 40px; letter-spacing: 4px; color: var(--spark); margin: 8px 0 16px; }
+
+/* Top bar ---------------------------------------------------------------------------------- */
+
+header.bar {
+  display: flex; align-items: center; gap: 24px;
+  padding: 12px 24px 10px;
+  border-bottom: 2px dotted var(--raised);
+}
+.brand { font-size: 32px; line-height: 40px; color: var(--paper); }
+.brand:hover { color: var(--forge); text-decoration: none; }
+.brand::before { content: ""; display: inline-block; width: 16px; height: 16px; background: var(--forge); margin-right: 12px; box-shadow: 4px 4px 0 var(--red); vertical-align: 4px; }
+nav.top { display: flex; gap: 4px; flex: 1; }
+nav.top a {
+  padding: 4px 12px; color: var(--muted); text-transform: uppercase;
+  border: 2px solid transparent;
+}
+nav.top a:hover { color: var(--paper); text-decoration: none; background: var(--panel); }
+nav.top a.on { color: var(--ink); background: var(--forge); border-color: var(--spark) var(--red) var(--red) var(--spark); }
+.who { display: flex; align-items: center; gap: 12px; color: var(--muted); }
+.who a { color: var(--paper); }
+
+main { flex: 1; width: 100%; max-width: 1120px; margin: 0 auto; padding: 24px; }
+main.narrow { max-width: 520px; padding-top: 48px; }
+
+footer.foot {
+  display: flex; gap: 16px; justify-content: space-between;
+  padding: 10px 24px 12px; color: var(--muted);
+  border-top: 2px dotted var(--raised);
+}
+footer.foot a { color: var(--muted); }
+
+/* Panels ----------------------------------------------------------------------------------- */
+
+.panel {
+  background: var(--panel);
+  border: 2px solid var(--raised);
+  box-shadow: 4px 4px 0 var(--shadow);
+  padding: 16px;
+  margin: 0 0 24px;
+}
+.panel > .head {
+  margin: -16px -16px 16px; padding: 4px 16px;
+  background: var(--raised); color: var(--paper); text-transform: uppercase;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+.panel > .head .tag { margin: 0; }
+.panel.flush { padding: 0; }
+.panel.flush > .head { margin: 0; }
+.panel.flush > .body { padding: 16px; }
+
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 24px; }
+
+.split { display: grid; grid-template-columns: 220px 1fr; gap: 24px; align-items: start; }
+@media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
+
+nav.side { background: var(--ink); border: 2px solid var(--raised); padding: 2px; }
+nav.side .label { padding: 4px 8px; color: var(--muted); text-transform: uppercase; }
+nav.side a { display: flex; gap: 8px; align-items: center; height: 24px; padding: 2px 8px; color: var(--paper); }
+nav.side a:hover { background: var(--panel); text-decoration: none; }
+nav.side a.on { background: var(--raised); }
+nav.side a.on::before { content: ""; width: 8px; height: 8px; background: var(--forge); }
+
+/* Lists ------------------------------------------------------------------------------------ */
+
+table.list { width: 100%; border-collapse: collapse; background: var(--ink); border: 2px solid var(--raised); margin: 0 0 12px; }
+table.list th {
+  text-align: left; font-weight: normal; text-transform: uppercase; color: var(--muted);
+  background: var(--panel); padding: 2px 8px; border-bottom: 2px solid var(--raised);
+}
+table.list td { padding: 2px 8px; height: 24px; vertical-align: middle; border-top: 1px solid var(--panel); }
+table.list tr:hover td { background: #222536; }
+table.list td.num, table.list th.num { text-align: right; }
+table.list td.act { text-align: right; white-space: nowrap; }
+table.list td.act form { display: inline; }
+table.list .empty td { color: var(--muted); padding: 8px; }
+
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+dl.kv dt { color: var(--muted); text-transform: uppercase; }
+dl.kv dd { margin: 0; }
+
+/* Tags, LEDs ------------------------------------------------------------------------------- */
+
+.tag {
+  display: inline-block; padding: 0 6px; margin: 0 4px 0 0;
+  background: var(--raised); color: var(--paper); text-transform: uppercase;
+  line-height: 20px;
+}
+.tag.forge { background: var(--forge); color: var(--ink); }
+.tag.spark { background: var(--spark); color: var(--ink); }
+.tag.green { background: var(--green); color: var(--ink); }
+.tag.red { background: var(--red); color: var(--paper); }
+.tag.blue { background: var(--blue); color: var(--ink); }
+.tag.dim { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 2px var(--raised); }
+
+.led { display: inline-block; width: 10px; height: 10px; background: var(--raised); box-shadow: 2px 2px 0 var(--shadow); }
+.led.on { background: var(--green); }
+.led.off { background: var(--red); }
+
+.square { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 8px; }
+
+/* Notices ---------------------------------------------------------------------------------- */
+
+.notice { padding: 6px 12px; margin: 0 0 16px; border: 2px solid; background: var(--ink); }
+.notice::before { margin-right: 8px; }
+.notice.ok { border-color: var(--green); color: var(--green); }
+.notice.ok::before { content: "OK"; color: var(--ink); background: var(--green); padding: 0 4px; }
+.notice.err { border-color: var(--red); color: var(--paper); }
+.notice.err::before { content: "ERR"; color: var(--paper); background: var(--red); padding: 0 4px; }
+.notice.info { border-color: var(--spark); color: var(--spark); }
+
+.secret { display: block; background: var(--ink); border: 2px dashed var(--spark); padding: 8px 12px; color: var(--spark); word-break: break-all; user-select: all; margin: 0 0 12px; }
+
+/* Forms ------------------------------------------------------------------------------------ */
+
+form.stack { display: grid; gap: 12px; max-width: 420px; }
+form.stack label, .field { display: grid; gap: 4px; text-transform: uppercase; color: var(--muted); }
+form.stack label.check { display: flex; gap: 8px; align-items: center; color: var(--paper); text-transform: none; }
+form.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 0 0 12px; }
+form.row label { display: grid; gap: 4px; text-transform: uppercase; color: var(--muted); }
+form.row label.check { display: flex; gap: 8px; align-items: center; height: 28px; color: var(--paper); text-transform: none; }
+form.inline { display: inline; }
+.actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+
+input:not([type="checkbox"]):not([type="radio"]), select, textarea {
+  font: inherit; color: var(--paper);
+  background: var(--ink);
+  border: 2px solid var(--raised);
+  border-radius: 0;
+  padding: 2px 8px; height: 28px;
+  outline: none;
+  min-width: 0;
+}
+textarea { height: auto; }
+input:focus, select:focus, textarea:focus { border-color: var(--spark); }
+input::placeholder { color: var(--raised); }
+input[type="checkbox"], input[type="radio"] {
+  appearance: none; width: 16px; height: 16px; margin: 0;
+  background: var(--ink); border: 2px solid var(--raised); cursor: pointer;
+}
+input[type="checkbox"]:checked, input[type="radio"]:checked { background: var(--forge); box-shadow: inset 0 0 0 2px var(--ink); }
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { border-color: var(--spark); }
+select { appearance: none; padding-right: 24px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%); background-size: 5px 5px; background-position: right 12px center, right 7px center; background-repeat: no-repeat; }
+
+fieldset { border: 2px solid var(--raised); padding: 8px 12px; margin: 0; }
+legend { color: var(--muted); text-transform: uppercase; padding: 0 4px; }
+.checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.checks label { display: flex; gap: 8px; align-items: center; color: var(--paper); text-transform: none; }
+
+/* Buttons: a bevelled face, a hard shadow, pressed by moving into it. */
+button, .btn {
+  font: inherit; text-transform: uppercase; cursor: pointer;
+  display: inline-flex; align-items: center; height: 28px; padding: 0 12px;
+  color: var(--paper); background: var(--raised);
+  border: 0; border-radius: 0;
+  box-shadow: inset 2px 2px 0 var(--muted), inset -2px -2px 0 var(--panel), 2px 2px 0 var(--shadow);
+  justify-self: start; white-space: nowrap;
+}
+button:hover, .btn:hover { background: var(--muted); color: var(--ink); text-decoration: none; }
+button:active, .btn:active { transform: translate(2px, 2px); box-shadow: inset 2px 2px 0 var(--muted), inset -2px -2px 0 var(--panel); }
+button:focus-visible, .btn:focus-visible { outline: 2px solid var(--spark); outline-offset: 2px; }
+button.primary, .btn.primary { background: var(--forge); color: var(--ink); box-shadow: inset 2px 2px 0 var(--spark), inset -2px -2px 0 var(--red), 2px 2px 0 var(--shadow); }
+button.primary:hover, .btn.primary:hover { background: var(--spark); }
+button.danger { background: var(--red); color: var(--paper); box-shadow: inset 2px 2px 0 var(--forge), inset -2px -2px 0 #6b1f30, 2px 2px 0 var(--shadow); }
+button.danger:hover { background: var(--forge); color: var(--ink); }
+button.small { height: 24px; padding: 0 8px; }
+button.link { background: none; box-shadow: none; color: var(--blue); padding: 0; height: auto; text-transform: none; }
+button.link:hover { color: var(--spark); text-decoration: underline; }
+button:disabled { background: var(--panel); color: var(--raised); box-shadow: inset 2px 2px 0 var(--raised), inset -2px -2px 0 var(--ink); cursor: default; transform: none; }
+
+/* Sign-in providers: the same buttons, with a coloured square for each. */
+.providers { display: grid; gap: 8px; margin-top: 8px; }
+.providers button { width: 100%; justify-content: flex-start; gap: 12px; }
+.providers button::before { content: ""; width: 12px; height: 12px; background: var(--ink); }
+.providers .github::before { background: var(--paper); }
+.providers .discord::before { background: var(--blue); }
+.providers .google::before { background: var(--green); }
+/* The first submit button in the sign-in form is a hidden password submit, so Enter signs in
+   with the password rather than the first provider. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Repository header ------------------------------------------------------------------------ */
+
+.crumbs { font-size: 32px; line-height: 40px; margin-bottom: 16px; }
+.crumbs a { color: var(--paper); }
+.crumbs a:hover { color: var(--forge); }
+.crumbs .sep { color: var(--raised); margin: 0 8px; }
+.tabs { display: flex; gap: 4px; margin: 0 0 -2px; }
+.tabs a { padding: 4px 16px; color: var(--muted); text-transform: uppercase; background: var(--ink); border: 2px solid var(--raised); border-bottom: 0; }
+.tabs a:hover { color: var(--paper); text-decoration: none; }
+.tabs a.on { background: var(--panel); color: var(--spark); position: relative; z-index: 1; }
+
+pre.licence { white-space: pre-wrap; max-height: 480px; overflow-y: auto; }
+
+/* Repository browser ----------------------------------------------------------------------- */
+
+.repobar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; }
+.repobar form { display: flex; gap: 8px; align-items: center; }
+.repobar .rev { color: var(--muted); }
+.path { margin: 0 0 8px; }
+.path a { color: var(--paper); }
+.path .sep { color: var(--raised); margin: 0 4px; }
+
+/* File and folder squares, like the desktop explorer's icons. */
+.icon { display: inline-block; width: 10px; height: 12px; margin-right: 8px; vertical-align: -1px; background: var(--muted); box-shadow: inset -2px 0 0 var(--raised); }
+.icon.dir { width: 12px; height: 10px; background: var(--spark); box-shadow: inset 0 2px 0 #c99a4a; }
+.icon.link { background: var(--blue); }
+table.list td.name a { color: var(--paper); }
+table.list td.name a:hover { color: var(--spark); }
+table.list td.dim, .dim { color: var(--muted); }
+
+/* File contents with line numbers in a gutter. */
+table.code { width: 100%; border-collapse: collapse; background: var(--ink); border: 2px solid var(--raised); margin: 0 0 12px; }
+table.code td { padding: 0 12px; white-space: pre; vertical-align: top; }
+table.code td.ln { width: 1%; text-align: right; color: var(--raised); user-select: none; border-right: 2px solid var(--panel); }
+.codewrap { overflow-x: auto; }
+
+/* Diffs: whole lines tinted, the marker column kept. */
+table.code tr.add td.text { background: #1f3b33; color: #a7f0ba; }
+table.code tr.del td.text { background: #3d2030; color: #f2a7b6; }
+table.code tr.hunk td { color: var(--blue); background: #1d2540; }
+.change { margin: 0 0 16px; }
+.change h3 { margin: 0 0 4px; font-size: 16px; }
+.change h3 .tag { margin-right: 8px; }
+
+/* The revision graph: one SVG per row, coloured by branch. */
+svg.graph { display: block; }
+table.list td.graph { padding: 0 0 0 4px; height: 20px; width: 1%; }
+table.list tr.rev td { height: 20px; padding-top: 0; padding-bottom: 0; }
+svg.graph .ink { fill: var(--ink); }
+svg.graph .b0 { fill: var(--forge); }
+svg.graph .b1 { fill: var(--blue); }
+svg.graph .b2 { fill: var(--green); }
+svg.graph .b3 { fill: var(--spark); }
+svg.graph .b4 { fill: var(--red); }
+svg.graph .b5 { fill: var(--paper); }
+svg.graph .bm { fill: var(--muted); }
+.swatch { display: inline-block; width: 8px; height: 8px; margin-right: 8px; box-shadow: 0 0 0 1px var(--ink); }
+.swatch.b0 { background: var(--forge); } .swatch.b1 { background: var(--blue); }
+.swatch.b2 { background: var(--green); } .swatch.b3 { background: var(--spark); }
+.swatch.b4 { background: var(--red); } .swatch.b5 { background: var(--paper); }
+.swatch.bm { background: var(--muted); }
+
+/* TREE: branches open to revisions, revisions to their changes. Opening is a link: the
+   server renders what is open. */
+.tree { background: var(--ink); border: 2px solid var(--raised); padding: 4px 0; margin: 0 0 12px; }
+.tree a.node { display: block; padding: 2px 8px; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree a.node:hover { background: #222536; text-decoration: none; }
+.tree a.node::before { content: "+"; display: inline-block; width: 16px; color: var(--muted); }
+.tree a.node.open::before { content: "-"; color: var(--spark); }
+.tree a.node.revision { padding-left: 32px; }
+.tree a.node.revision.open { background: var(--panel); }
+ul.changes { list-style: none; margin: 0 0 4px 72px; padding: 0; }
+ul.changes.flat { margin-left: 0; }
+ul.changes li { padding: 1px 0; }
+ul.changes .tag { margin-right: 8px; }
+table.list tr.rev.on td { background: var(--panel); }
+.tag.head { margin-right: 4px; color: var(--ink); }
+.tag.head.b0 { background: var(--forge); } .tag.head.b1 { background: var(--blue); }
+.tag.head.b2 { background: var(--green); } .tag.head.b3 { background: var(--spark); }
+.tag.head.b4 { background: var(--red); color: var(--paper); } .tag.head.b5 { background: var(--paper); }

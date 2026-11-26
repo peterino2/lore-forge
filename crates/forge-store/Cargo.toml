@@ -1,0 +1,23 @@
+[package]
+name = "forge-store"
+description = "SQLite access and migrations for lore-forge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+testing = ["dep:tempfile"]
+
+[dependencies]
+sqlx.workspace = true
+tempfile = { workspace = true, optional = true }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+forge-store = { path = ".", features = ["testing"] }
+tokio.workspace = true
+
+[lints]
+workspace = true
