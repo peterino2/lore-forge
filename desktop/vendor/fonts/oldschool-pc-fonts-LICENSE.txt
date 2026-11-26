@@ -1,0 +1,14 @@
+AcPlus_IBM_VGA_8x16.ttf
+AcPlus_IBM_VGA_8x16-2x.ttf
+The Ultimate Oldschool PC Font Pack v2.2
+
+Font adaptation by VileR.
+Original material: https://int10h.org/oldschool-pc-fonts/
+Font file included unmodified.
+
+Licensed under Creative Commons Attribution-ShareAlike 4.0 International:
+https://creativecommons.org/licenses/by-sa/4.0/
+Full license terms: https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+Upstream attribution and licensing statement:
+https://int10h.org/oldschool-pc-fonts/readme/#legal_stuff

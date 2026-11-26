@@ -1,0 +1,196 @@
+{
+  "scanner": "1.24.0",
+  "sources": [
+    {
+      "url": "https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.24.0/downloads/wayland-1.24.0.tar.xz",
+      "sha256": "82892487a01ad67b334eca83b54317a7c86a03a89cfadacfef5211f11a5d0536",
+      "prefix": "wayland-1.24.0/",
+      "files": {
+        "src/wayland-client-core.h": "vendor/wayland/wayland-client-core.h",
+        "src/wayland-util.h": "vendor/wayland/wayland-util.h",
+        "src/wayland-version.h.in": "vendor/wayland/wayland-version.h.in",
+        "egl/wayland-egl-core.h": "vendor/wayland/wayland-egl-core.h",
+        "COPYING": "vendor/wayland/COPYING",
+        "protocol/wayland.xml": "protocols/xml/wayland.xml",
+        "src/wayland-client.h": "vendor/wayland/wayland-client.h"
+      }
+    },
+    {
+      "url": "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.45/downloads/wayland-protocols-1.45.tar.xz",
+      "sha256": "4d2b2a9e3e099d017dc8107bf1c334d27bb87d9e4aff19a0c8d856d17cd41ef0",
+      "prefix": "wayland-protocols-1.45/",
+      "files": {
+        "COPYING": "vendor/wayland-protocols/COPYING",
+        "stable/xdg-shell/xdg-shell.xml": "protocols/xml/xdg-shell.xml",
+        "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml": "protocols/xml/xdg-decoration-unstable-v1.xml",
+        "stable/viewporter/viewporter.xml": "protocols/xml/viewporter.xml",
+        "staging/fractional-scale/fractional-scale-v1.xml": "protocols/xml/fractional-scale-v1.xml",
+        "staging/cursor-shape/cursor-shape-v1.xml": "protocols/xml/cursor-shape-v1.xml",
+        "stable/tablet/tablet-v2.xml": "protocols/xml/tablet-v2.xml",
+        "unstable/text-input/text-input-unstable-v3.xml": "protocols/xml/text-input-unstable-v3.xml",
+        "unstable/xdg-foreign/xdg-foreign-unstable-v2.xml": "protocols/xml/xdg-foreign-unstable-v2.xml",
+        "staging/xdg-activation/xdg-activation-v1.xml": "protocols/xml/xdg-activation-v1.xml",
+        "staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml": "protocols/xml/xdg-toplevel-icon-v1.xml",
+        "unstable/pointer-constraints/pointer-constraints-unstable-v1.xml": "protocols/xml/pointer-constraints-unstable-v1.xml"
+      }
+    },
+    {
+      "url": "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/5961a7fe64cf8a126890ced6f13d69e0a1e1b83e/api/EGL/egl.h",
+      "sha256": "a7c24c828bf2e1a4dfe6511b4f4812b948a285eb54787074015896976d4da076",
+      "destination": "vendor/khronos/EGL/egl.h"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/5961a7fe64cf8a126890ced6f13d69e0a1e1b83e/api/EGL/eglext.h",
+      "sha256": "a5f574a0074001400c6c50232235ee00e9a67b2168bfd1c364ba0f6f52e5a75c",
+      "destination": "vendor/khronos/EGL/eglext.h"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/5961a7fe64cf8a126890ced6f13d69e0a1e1b83e/api/EGL/eglplatform.h",
+      "sha256": "25b5391655effcf363a38fa00c3154f356a3eab3d35dc067847875513cf1e441",
+      "destination": "vendor/khronos/EGL/eglplatform.h"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/5961a7fe64cf8a126890ced6f13d69e0a1e1b83e/api/KHR/khrplatform.h",
+      "sha256": "7b1e01aaa7ad8f6fc34b5c7bdf79ebf5189bb09e2c4d2e79fc5d350623d11e83",
+      "destination": "vendor/khronos/KHR/khrplatform.h"
+    },
+    {
+      "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "destination": "vendor/khronos/LICENSE-2.0.txt"
+    },
+    {
+      "url": "https://github.com/xkbcommon/libxkbcommon/archive/refs/tags/xkbcommon-1.11.0.tar.gz",
+      "sha256": "78a6b14f16e9a55025978c252e53ce9e16a02bfdb929550b9a0db5af87db7e02",
+      "prefix": "libxkbcommon-xkbcommon-1.11.0/",
+      "files": {
+        "include/xkbcommon/xkbcommon.h": "vendor/xkbcommon/xkbcommon.h",
+        "include/xkbcommon/xkbcommon-names.h": "vendor/xkbcommon/xkbcommon-names.h",
+        "include/xkbcommon/xkbcommon-keysyms.h": "vendor/xkbcommon/xkbcommon-keysyms.h",
+        "include/xkbcommon/xkbcommon-compose.h": "vendor/xkbcommon/xkbcommon-compose.h",
+        "LICENSE": "vendor/xkbcommon/LICENSE",
+        "include/xkbcommon/xkbcommon-compat.h": "vendor/xkbcommon/xkbcommon-compat.h"
+      }
+    },
+    {
+      "url": "https://dbus.freedesktop.org/releases/dbus/dbus-1.16.2.tar.xz",
+      "sha256": "0ba2a1a4b16afe7bceb2c07e9ce99a8c2c3508e5dec290dbb643384bd6beb7e2",
+      "prefix": "dbus-1.16.2/",
+      "files": {
+        "COPYING": "vendor/dbus/COPYING",
+        "dbus/dbus.h": "vendor/dbus/dbus/dbus.h",
+        "dbus/dbus-types.h": "vendor/dbus/dbus/dbus-types.h",
+        "dbus/dbus-arch-deps.h.in": "vendor/dbus/dbus/dbus-arch-deps.h.in",
+        "dbus/dbus-macros.h": "vendor/dbus/dbus/dbus-macros.h",
+        "dbus/dbus-threads.h": "vendor/dbus/dbus/dbus-threads.h",
+        "dbus/dbus-syntax.h": "vendor/dbus/dbus/dbus-syntax.h",
+        "dbus/dbus-errors.h": "vendor/dbus/dbus/dbus-errors.h",
+        "dbus/dbus-protocol.h": "vendor/dbus/dbus/dbus-protocol.h",
+        "dbus/dbus-signature.h": "vendor/dbus/dbus/dbus-signature.h",
+        "dbus/dbus-shared.h": "vendor/dbus/dbus/dbus-shared.h",
+        "dbus/dbus-server.h": "vendor/dbus/dbus/dbus-server.h",
+        "dbus/dbus-connection.h": "vendor/dbus/dbus/dbus-connection.h",
+        "dbus/dbus-message.h": "vendor/dbus/dbus/dbus-message.h",
+        "dbus/dbus-memory.h": "vendor/dbus/dbus/dbus-memory.h",
+        "dbus/dbus-pending-call.h": "vendor/dbus/dbus/dbus-pending-call.h",
+        "dbus/dbus-misc.h": "vendor/dbus/dbus/dbus-misc.h",
+        "dbus/dbus-bus.h": "vendor/dbus/dbus/dbus-bus.h",
+        "dbus/dbus-address.h": "vendor/dbus/dbus/dbus-address.h"
+      }
+    },
+    {
+      "url": "https://raw.githubusercontent.com/KDE/plasma-wayland-protocols/382dfabda886d3f2f5c067b22e5a22376685ba78/src/protocols/appmenu.xml",
+      "sha256": "7d0251ee00d3d4bc7ee41e3cd1161beaf68a0c18c4f56f48ff1907a475846022",
+      "destination": "protocols/xml/appmenu.xml"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/KDE/plasma-wayland-protocols/382dfabda886d3f2f5c067b22e5a22376685ba78/LICENSES/MIT.txt",
+      "sha256": "8f25018489d6fe0dec34a352314c38dc146247b7de65735790f4398a92afa84b",
+      "destination": "vendor/plasma-wayland-protocols/MIT.txt"
+    }
+  ],
+  "files": {
+    "vendor/wayland/wayland-client-core.h": "f744b2c9191bffe7580b7b3894d24f513f52e5dbc586404c4ea8b0f70952dfcd",
+    "vendor/wayland/wayland-util.h": "f336a00a03fcf442a59dc9e5fcce3fc94b2cbfcbcf0befba018be3657b7ea381",
+    "vendor/wayland/wayland-version.h.in": "3d66b4a1c0cc3d04cae23b3c4d4914d8107f9e9ef797ebe9554a846d38920b73",
+    "vendor/wayland/wayland-egl-core.h": "07cd540e327a028066da1dc79dc25126641509857a4478560471540cf1b35c42",
+    "vendor/wayland/COPYING": "6eefcb023622a463168a5c20add95fd24a38c7482622a9254a23b99b7c153061",
+    "protocols/xml/wayland.xml": "60abb5864546288a660f3d8af0c838fc87c85bb386582da23e52cb8476e9adbf",
+    "vendor/wayland-protocols/COPYING": "f1a2b233e8a9a71c40f4aa885be08a0842ac85bb8588703c1dd7e6e6502e3124",
+    "protocols/xml/xdg-shell.xml": "9d9e27038ca722f159a361293f8c6cd270dab907ab52de5b8ecfbb8d6b9651c2",
+    "protocols/xml/xdg-decoration-unstable-v1.xml": "73101094eedd2295ac48972a2562d6f99881fee68f3d4d403675837434ab7c70",
+    "protocols/xml/viewporter.xml": "dcb12279a03746301fe490aaed4b38a403485a925abfce2ccfceb644e104fe71",
+    "protocols/xml/fractional-scale-v1.xml": "5941de5d28f427ecdadddc8623a6f6af0a30b0ab4726847236ba7a7652b81316",
+    "vendor/khronos/EGL/egl.h": "a7c24c828bf2e1a4dfe6511b4f4812b948a285eb54787074015896976d4da076",
+    "vendor/khronos/EGL/eglext.h": "a5f574a0074001400c6c50232235ee00e9a67b2168bfd1c364ba0f6f52e5a75c",
+    "vendor/khronos/EGL/eglplatform.h": "25b5391655effcf363a38fa00c3154f356a3eab3d35dc067847875513cf1e441",
+    "vendor/khronos/KHR/khrplatform.h": "7b1e01aaa7ad8f6fc34b5c7bdf79ebf5189bb09e2c4d2e79fc5d350623d11e83",
+    "vendor/wayland/wayland-client.h": "e9dd1fb014aa6ad848cb7d241cc223b1a70fc0b17fed5997262024e4c05532f7",
+    "vendor/khronos/LICENSE-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "vendor/xkbcommon/xkbcommon.h": "9f2d729a0a5a0aac5bd2e229c2be8346823ca90342b0f87cc9132ff2816a6b74",
+    "vendor/xkbcommon/xkbcommon-names.h": "a5b0ed01c8b1816da8b5ed29cf776eb2ad1f707cf03ff74e62e36a5ca9009f61",
+    "vendor/xkbcommon/xkbcommon-keysyms.h": "e854c5a8edd8da610e51404f6b09c741027089701c386bdd9bdf5ce851a585a1",
+    "vendor/xkbcommon/xkbcommon-compose.h": "e6facb4fc280991d15679dd3e5d06af8decdbb6d1eeaaea729642990502c57fe",
+    "vendor/xkbcommon/LICENSE": "967e97b28658f0037bbe164a237bdfb0c3ec790e67f6c29372ea5b09306f61f3",
+    "vendor/dbus/COPYING": "150e5d08e1cb5e62b65967d7931acad2c42d98ec1bbb584bebb01921cbc853c2",
+    "vendor/dbus/dbus/dbus.h": "56ff456922bf6df191958a291fc5d6d66f39b82b156bc2d715ef87add155cea5",
+    "vendor/dbus/dbus/dbus-types.h": "0228e51763888e7319f0b8c862f0ee928e3079340408512f7e4a594e1eeae48d",
+    "vendor/dbus/dbus/dbus-arch-deps.h.in": "ecbce7c0446c22e0ce4d4bf2641f2aa6419e721a6c9c1ccbb41b800028334265",
+    "vendor/dbus/dbus/dbus-macros.h": "78fc922e402466c826145dbfe31d2ae87682ef2df6233d436dc3399552f6362f",
+    "vendor/dbus/dbus/dbus-threads.h": "16c10fafae90e9aaeaf0506f41432bfa389dfdf333115f8934680d88d83ae12d",
+    "vendor/dbus/dbus/dbus-syntax.h": "200170d6ee508b6daa8a17dc9b804a0a35fa555d8d8c8768258edd75dd36cd43",
+    "vendor/dbus/dbus/dbus-errors.h": "00292ccbbc3d30603c293122155151fd21aa26aa0adbc8333972440544f37ded",
+    "vendor/dbus/dbus/dbus-protocol.h": "533fd55283662d1c013792a29e9993e31babe20d5a5dfedae2c4b8e8bebafc6a",
+    "vendor/dbus/dbus/dbus-signature.h": "13a10246dee6a378899c88a9ac37e0eb618a1f91766fc27de0053309e6aac941",
+    "vendor/dbus/dbus/dbus-shared.h": "97ed7edf5baf42bdee4d5777d63158599667078499ca1b0360ccedb013d3531c",
+    "vendor/dbus/dbus/dbus-server.h": "f63bbd5503d13b1486b66a76cc9f289e19ff46d7b3c5f39df9953af3e6df0323",
+    "vendor/dbus/dbus/dbus-connection.h": "f9496c07830e44fbda1668328b40c78527251c99e62919c80af479631ff794bf",
+    "vendor/dbus/dbus/dbus-message.h": "2dd354759e49fad23f25b3b85e73d9e6d4ad0034c08828af1d5f7226971f66d6",
+    "vendor/dbus/dbus/dbus-memory.h": "7e0487d09e88e705bd166432e3d581aafe2e90c5654224505b73c56ae8d8cf2f",
+    "vendor/dbus/dbus/dbus-pending-call.h": "0aee41fe9624a284935fee0d4b572a313f83230ac31bdead59dff96309b7d1e0",
+    "vendor/dbus/dbus/dbus-misc.h": "6ff2e2f874f55a6b4738aea905ee413d814fec320b48ffd7f30a2df3237894aa",
+    "vendor/dbus/dbus/dbus-bus.h": "c50a3f89fab412a98544d98a1c94dc07ad5b540ebbf63e63105877039ff2f374",
+    "vendor/dbus/dbus/dbus-address.h": "5a6834badb73f871acaaea7f03f6497f50e958232a1dbe64f1f098e56c4557ce",
+    "protocols/xml/cursor-shape-v1.xml": "bb57d91e53a79dadab7c612dab87c233393cee73673feefa7442cfbfdd9aed2f",
+    "protocols/xml/tablet-v2.xml": "3ea2783210086dfddef3994fec974f46a00cf175c06efdd8ea47c3007f812a80",
+    "protocols/xml/text-input-unstable-v3.xml": "2d08f2cddb463e169c23f1c34769de12ae255540e51ee8f515b54667d60b90ba",
+    "protocols/xml/xdg-foreign-unstable-v2.xml": "625d83fbb068f48e69e739eafde507f10cdfe7480146f3ac10af9a2ddf551c80",
+    "protocols/xml/xdg-activation-v1.xml": "d8418be2d5738d50aff788bef1c7574f33f26659aa045447ff2ef9b78c58fe01",
+    "protocols/xml/xdg-toplevel-icon-v1.xml": "791dbfed89280c1b8031689955a03e9b2da55601be3c5854a6198e38cea4978f",
+    "vendor/xkbcommon/xkbcommon-compat.h": "fb0384a704897c0dcfcc49f021ad38fadbbedc3307d5390f4f0d1019e3d1a4d9",
+    "protocols/xml/appmenu.xml": "7d0251ee00d3d4bc7ee41e3cd1161beaf68a0c18c4f56f48ff1907a475846022",
+    "vendor/plasma-wayland-protocols/MIT.txt": "8f25018489d6fe0dec34a352314c38dc146247b7de65735790f4398a92afa84b",
+    "protocols/xml/pointer-constraints-unstable-v1.xml": "f980fac900ba1dcfbbe97f588fc17b893926bd2b57624563653a1bfe4d035948"
+  },
+  "generated": {
+    "protocols/generated/appmenu.c": "666f8b38bd8c2b904ba2853aefe653bdc64d8050390eeb4a8f91cfe88fb710e1",
+    "protocols/generated/appmenu.h": "9627af04a4dd8f057f06e79761401ced0c4f10191a107510764dc8e57371ea0a",
+    "protocols/generated/cursor-shape-v1.c": "1d03922d9d51641a6148af2b41d171d9eff85b9ff209977a8da158318ef8d60b",
+    "protocols/generated/cursor-shape-v1.h": "87edf9719e935db05a0f5545e20d8bdf67f2c2557676f9d1e697b83cc98d6529",
+    "protocols/generated/dbus/dbus-arch-deps.h": "87a896df22f7b5e6ec5367cc9b3ed7c77c65b54405a50fd3c7133cd4c6fc3281",
+    "protocols/generated/fractional-scale-v1.c": "17ccf68784364bdd29578ea137012e5f4944955d7abba1839d586e1abf96647a",
+    "protocols/generated/fractional-scale-v1.h": "9243e57b2ce11317f6aaa2cd76c0a9f999fb54ced38b880d81891a6ee5dd27df",
+    "protocols/generated/pointer-constraints-unstable-v1.c": "8febb7cca002300dd0ddb4e0f509ba1cc6a30599693879c2c2319c0f11648485",
+    "protocols/generated/pointer-constraints-unstable-v1.h": "ccb950e475f81762a0db3d360c3d9745b18e90c55774688f2ee2628a82fae97e",
+    "protocols/generated/private-symbols.h": "1a660e3638924ae5eff914b489793f4d3a03962b8665282763844e0574fa04fa",
+    "protocols/generated/tablet-v2.c": "223972955bc3ba6dfe06af5a222adfde94287840aa01d944564a98f33c92506e",
+    "protocols/generated/tablet-v2.h": "eff5398428ff21523ae6c745d57081f3bd5c18509c4bf5b18de75d89d58d18cd",
+    "protocols/generated/text-input-unstable-v3.c": "932e28cf368b78196a92e16418737bbb03f641c0d43e8727b79d6f043d34b511",
+    "protocols/generated/text-input-unstable-v3.h": "051057bc8292414f82c46fb854455616fd212cfffb95222aa5af1e2e2cde3067",
+    "protocols/generated/viewporter.c": "f19e7c4395ee2254e71455d22c4edd4eefc5c2bfff451c700328f2e4e292a288",
+    "protocols/generated/viewporter.h": "dbb68745babf07d3d5587b3f3b83a7cb46848f03885bde4b9cd5e71d19114458",
+    "protocols/generated/wayland-client-protocol.h": "3643fd6aca2f52abcb92a125a0f659c3697268435608a7d3a54e0b614e150f83",
+    "protocols/generated/wayland-version.h": "9ba722d91f4ae3f2820757785f66247868571bc7014f7a679a22f729daaac79f",
+    "protocols/generated/wayland.c": "e1b24bad341ec17a0b1bbbcf37324e5960d9e4bb350a08bebe4d3dca5a364028",
+    "protocols/generated/xdg-activation-v1.c": "849c43a721c77cc61f501ea7a41406c27e5b086affe1e0335c654aa4fffb7502",
+    "protocols/generated/xdg-activation-v1.h": "c7d669611bcbdd68fea255c102a91f7a686cdb53f58bcbf2b97473edf2221a26",
+    "protocols/generated/xdg-decoration-unstable-v1.c": "ab99cc3a9e7774b69ad24f8e365b4cde1d42d1aa6feccb820b4d451f084795dc",
+    "protocols/generated/xdg-decoration-unstable-v1.h": "fa1d17dbdfad9e13f35a0d807906926a054edb18cef836cc39063a586d5f6dd4",
+    "protocols/generated/xdg-foreign-unstable-v2.c": "89b80bcfdc24f6d4d60f040cde3f0d483f0a932c98d876f17315f3db39aaab1c",
+    "protocols/generated/xdg-foreign-unstable-v2.h": "f384a4e83ce05ccdc0101cb3bb98b8a36496d6c5a34d921a4b448b14d07e0761",
+    "protocols/generated/xdg-shell.c": "c39c3fd324a97c921813487f8a0a870b46fec9da6cf3e33c3d5234885d1e74ae",
+    "protocols/generated/xdg-shell.h": "4b472982e483e37f9e28a1b655aabb5718a6e6a54023dac90fee45bad316ecc9",
+    "protocols/generated/xdg-toplevel-icon-v1.c": "445221aa349c1d15eb80156848a0b348f891fd55c16be568c6ae2bd067e2f0ab",
+    "protocols/generated/xdg-toplevel-icon-v1.h": "aa7939d3a1b64c280dd73ed5a4d765a838175fbf6e4ef6eada6750c4826e22b6"
+  }
+}

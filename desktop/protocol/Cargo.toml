@@ -1,0 +1,12 @@
+[package]
+name = "forge-protocol"
+description = "Messages and socket location shared by the client service and its frontends"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

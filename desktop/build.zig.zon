@@ -1,0 +1,8 @@
+.{
+    .name = .lore_forge_desktop,
+    .fingerprint = 0x1ef4f52f01e208fb,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{ .uhdk = .{ .path = "vendor/uhdk" } },
+    .paths = .{ "build.zig", "build.zig.zon", "gui", "vendor", "protocol", "service", "Cargo.toml", "Cargo.lock" },
+}

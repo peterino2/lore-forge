@@ -1,0 +1,23 @@
+{
+  "revision": "1c627bfa375fc51cf86fabeca4f6e08a95f0aa5c",
+  "size": 16,
+  "sources": [
+    {
+      "url": "https://raw.githubusercontent.com/google/fonts/1c627bfa375fc51cf86fabeca4f6e08a95f0aa5c/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf",
+      "sha256": "d7598e12c5dbef095ff8272cfc55da0250bd07fbdecbac8a530b9b277872a134",
+      "name": "Roboto.ttf"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/google/fonts/1c627bfa375fc51cf86fabeca4f6e08a95f0aa5c/ofl/roboto/OFL.txt",
+      "sha256": "061402327a96aadb0bfb694a960ed289ecd38d383e396243831ab81feb109c41",
+      "name": "OFL.txt"
+    }
+  ],
+  "rasterizer": {
+    "pillow": "12.2.0",
+    "freetype": "2.13.3"
+  },
+  "generated": {
+    "roboto-16.fontatlas": "6fe87564a24392257fc03e48a7044e18b69d07e9a3461be502c8a1f99fefcab3"
+  }
+}
