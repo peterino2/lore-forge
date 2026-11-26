@@ -1,0 +1,180 @@
+#include "model.hpp"
+
+#include "theme.hpp"
+
+#include <ctime>
+
+namespace model {
+
+Action ParseAction(const std::string &text) {
+    if (text == "add")
+        return Action::Add;
+    if (text == "modify")
+        return Action::Modify;
+    if (text == "delete")
+        return Action::Delete;
+    if (text == "move")
+        return Action::Move;
+    if (text == "copy")
+        return Action::Copy;
+    return Action::None;
+}
+
+void Repo::Reset() {
+    ++generation;
+    history = Load::None;
+    history_error.clear();
+    branches.clear();
+    revisions.clear();
+    dirs.clear();
+    dir_state.clear();
+    dir_errors.clear();
+    file_history.clear();
+    file_history_loading.clear();
+    changes_state = Load::None;
+    changes.clear();
+}
+
+const Revision *Repo::FindRevision(const std::string &signature) const {
+    for (const auto &r : revisions)
+        if (r.signature == signature)
+            return &r;
+    return nullptr;
+}
+
+const Branch *Repo::FindBranch(const std::string &id) const {
+    for (const auto &b : branches)
+        if (b.id == id)
+            return &b;
+    return nullptr;
+}
+
+const Branch *Repo::CurrentBranch() const {
+    for (const auto &b : branches)
+        if (b.current)
+            return &b;
+    return branches.empty() ? nullptr : &branches.front();
+}
+
+const FileEntry *Repo::FindEntry(const std::string &path) const {
+    size_t slash = path.rfind('/');
+    std::string dir = slash == std::string::npos ? std::string() : path.substr(0, slash);
+    auto it = dirs.find(dir);
+    if (it == dirs.end())
+        return nullptr;
+    for (const auto &e : it->second)
+        if (e.path == path)
+            return &e;
+    return nullptr;
+}
+
+std::vector<Workspace> ParseWorkspaces(const json::Value &list, const std::vector<Workspace> &previous) {
+    std::vector<Workspace> out;
+    for (const auto &item : list.items()) {
+        Workspace w;
+        w.id = item["id"].str();
+        w.name = item["name"].str();
+        w.path = item["path"].str();
+        w.remote = item["remote"].str();
+        w.state = item["state"].str();
+        w.autosync = item["autosync"].str();
+        w.branch = item["branch"].str();
+        w.signature = item["signature"].str();
+        w.error = item["error"].str();
+        w.revision = uint64_t(item["revision"].num());
+        w.changes = uint64_t(item["changes"].num());
+        w.ahead = item["ahead"].boolean();
+        w.behind = item["behind"].boolean();
+        w.online = item["online"].boolean();
+        w.signed_in = item["signed_in"].boolean();
+        for (const auto &old : previous)
+            if (old.id == w.id)
+                w.activity = old.activity;
+        out.push_back(std::move(w));
+    }
+    return out;
+}
+
+std::vector<Change> ParseChanges(const json::Value &list) {
+    std::vector<Change> out;
+    for (const auto &item : list.items()) {
+        Change c;
+        c.path = item["path"].str();
+        c.from = item["from"].str();
+        c.action = ParseAction(item["action"].str());
+        c.staged = item["staged"].boolean();
+        c.conflict = item["conflict"].boolean();
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+std::vector<Branch> ParseBranches(const json::Value &list) {
+    static const ImU32 palette[] = {theme::kForge, theme::kBlue, theme::kGreen, theme::kSpark, theme::kRed, theme::kMuted};
+    std::vector<Branch> out;
+    for (const auto &item : list.items()) {
+        Branch b;
+        b.id = item["id"].str();
+        b.name = item["name"].str();
+        b.head = item["head"].str();
+        b.current = item["current"].boolean();
+        b.remote_only = item["remote_only"].boolean();
+        b.colour = palette[out.size() % (sizeof palette / sizeof palette[0])];
+        out.push_back(std::move(b));
+    }
+    return out;
+}
+
+std::vector<Revision> ParseRevisions(const json::Value &list) {
+    std::vector<Revision> out;
+    for (const auto &item : list.items()) {
+        Revision r;
+        r.signature = item["signature"].str();
+        r.branch = item["branch"].str();
+        r.message = item["message"].str();
+        r.author = item["author"].str();
+        r.number = uint64_t(item["number"].num());
+        r.timestamp_ms = uint64_t(item["timestamp_ms"].num());
+        for (const auto &parent : item["parents"].items())
+            r.parents.push_back(parent.str());
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+std::vector<FileEntry> ParseEntries(const json::Value &list) {
+    std::vector<FileEntry> out;
+    for (const auto &item : list.items()) {
+        FileEntry e;
+        e.name = item["name"].str();
+        e.path = item["path"].str();
+        e.lock = item["lock"].str();
+        e.dir = item["dir"].boolean();
+        e.lock_mine = item["lock_mine"].boolean();
+        e.size = uint64_t(item["size"].num());
+        e.change = ParseAction(item["change"].str());
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+std::string Short(const std::string &signature) {
+    return signature.substr(0, 7);
+}
+
+std::string Date(uint64_t timestamp_ms) {
+    if (!timestamp_ms)
+        return {};
+    std::time_t seconds = std::time_t(timestamp_ms / 1000);
+    std::tm local = {};
+#if defined(_WIN32)
+    localtime_s(&local, &seconds);
+#else
+    localtime_r(&seconds, &local);
+#endif
+    char out[32];
+    std::strftime(out, sizeof out, "%Y-%m-%d %H:%M", &local);
+    return out;
+}
+
+} // namespace model

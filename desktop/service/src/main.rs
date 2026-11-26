@@ -2,9 +2,11 @@
 //!
 //! It listens on a local socket private to the user (see `forge_protocol::Paths`) and exits
 //! quietly when another service already holds it, so frontends may start it whenever they
-//! cannot connect.
+//! cannot connect. Lore work goes through liblore, loaded at start from `LORE_FORGE_LIBLORE` or
+//! from beside this executable; without it the service still runs and says why.
 
 mod config;
+mod lore;
 mod server;
 
 use std::path::PathBuf;
@@ -43,9 +45,19 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let liblore = lore::load();
+    match &liblore {
+        Ok(lore) => tracing::info!(version = lore.version(), "liblore loaded"),
+        Err(error) => tracing::warn!("liblore not loaded: {error}"),
+    }
     let runtime = tokio::runtime::Runtime::new().expect("a tokio runtime");
-    let service = Service::new(config, Duration::from_millis(600));
-    match runtime.block_on(listen::run(service, &paths)) {
+    let service = Service::new(config, paths.config_file(), liblore);
+    // The service starts its Lore work once it holds the socket, not in a copy about to exit.
+    let result = runtime.block_on(listen::run(Arc::clone(&service), &paths));
+    // Let liblore calls in flight finish, then drop the library, which flushes its stores.
+    runtime.shutdown_timeout(Duration::from_secs(10));
+    drop(service);
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(listen::Error::AlreadyRunning) => {
             tracing::info!("another service is already running");
@@ -140,6 +152,7 @@ mod listen {
         let listener = UnixListener::bind(&socket)?;
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
         tracing::info!(socket = %socket.display(), pid = std::process::id(), "forge-service is listening");
+        service.start();
 
         let result = loop {
             tokio::select! {
@@ -172,6 +185,7 @@ mod listen {
             Err(error) => return Err(Error::Io(error)),
         };
         tracing::info!(pipe = %name, pid = std::process::id(), "forge-service is listening");
+        service.start();
         let result = loop {
             tokio::select! {
                 connected = server.connect() => {

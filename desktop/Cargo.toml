@@ -1,7 +1,9 @@
 # The desktop client's Rust side: the client service and (later) the TUI. Kept apart from the
 # server workspace so building lore-forge never needs Zig or the GUI's toolchain.
 [workspace]
-members = ["protocol", "service"]
+members = ["protocol", "service", "lore-sys", "lore-sys/gen"]
+# The generator needs libclang at run time; build it only when asked.
+default-members = ["protocol", "service", "lore-sys"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +15,8 @@ publish = false
 
 [workspace.dependencies]
 forge-protocol = { path = "protocol" }
+lore-sys = { path = "lore-sys" }
+libloading = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "fs"] }

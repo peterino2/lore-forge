@@ -1,18 +1,19 @@
 // forge-desktop: lore-forge's tray application.
 //
 // A UHDK window drawn with Dear ImGui, a tray icon, and a connection to forge-service, which
-// does the actual work. Closing the window hides it to the tray when there is one; the tray's
-// Quit ends the GUI, and the service keeps running.
+// does the actual work through liblore. Closing the window hides it to the tray when there is
+// one; the tray's Quit ends the GUI, and the service keeps running.
 //
 //   forge-desktop            open the window
 //   forge-desktop --hidden   start in the tray
 //   forge-desktop --test     against a private service in a temporary directory: connect,
 //                            draw, stop that service, and exit 0 once it has answered
 //   --service PATH           the forge-service to start (default: the one beside this program)
+//   --liblore=PATH           the liblore that service loads (default: beside the service)
 //   --config-from FILE       with --test: the private service's desktop.toml; the test then
-//                            syncs the first workspace and waits for its progress
+//                            syncs the first workspace and waits for it and its explorer data
 //   --screenshot FILE        with --test: write the final frame as a PNG
-//   --tab files|graph|tree   the explorer tab to open on
+//   --tab files|graph|tree|changes   the explorer tab to open on
 //   forge-desktop --licenses print the licences of what is compiled in
 #define UHDK_ENABLE_OPENGL
 #include "uhdk.h"
@@ -20,17 +21,21 @@
 #include "backends/imgui_impl_opengl3.h"
 #include "imgui.h"
 #include "imgui_impl_uhdk.h"
+#include "explorer.hpp"
 #include "json.hpp"
+#include "model.hpp"
 #include "png.hpp"
 #include "platform.hpp"
 #include "service_client.hpp"
-#include "explorer.hpp"
 #include "theme.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -51,45 +56,95 @@ bool Check(uhdk_status status, const char *operation) {
     return false;
 }
 
-enum : uhdk_request_tag { kClipboardTag = 1, kOpenUrlTag = 2 };
+enum : uhdk_request_tag { kClipboardTag = 1, kOpenUrlTag = 2, kOpenFolderTag = 3, kCloneFolderTag = 4 };
 enum : uint64_t { kMenuOpen = 1, kMenuSyncAll = 2 };
 
-struct Activity {
-    std::string phase; // started, running, finished, failed; empty when none
-    std::string message;
-    float progress = -1;
-};
-
-struct Workspace {
-    std::string id, name, path, remote, state, autosync;
-    Activity activity;
-};
-
-std::vector<Workspace> ParseWorkspaces(const json::Value &list, const std::vector<Workspace> &previous) {
-    std::vector<Workspace> out;
-    for (const auto &item : list.items()) {
-        Workspace w;
-        w.id = item["id"].str();
-        w.name = item["name"].str();
-        w.path = item["path"].str();
-        w.remote = item["remote"].str();
-        w.state = item["state"].str();
-        w.autosync = item["autosync"].str();
-        for (const auto &old : previous)
-            if (old.id == w.id)
-                w.activity = old.activity;
-        out.push_back(std::move(w));
-    }
-    return out;
+std::string Q(const std::string &text) {
+    return json::Quote(text);
 }
 
-class App {
+// The native path of a file a dialog returned, as UTF-8.
+std::string NativePath(uhdk_file *file) {
+    uint64_t len = 0;
+    if (uhdk_file_copy_representation(file, UHDK_FILE_NATIVE_PATH, nullptr, 0, &len) != UHDK_STATUS_OK)
+        return {};
+    std::vector<uint8_t> bytes(len);
+    if (uhdk_file_copy_representation(file, UHDK_FILE_NATIVE_PATH, bytes.data(), len, &len) != UHDK_STATUS_OK)
+        return {};
+#if defined(_WIN32)
+    // UTF-16LE to UTF-8.
+    std::string out;
+    for (size_t i = 0; i + 1 < bytes.size(); i += 2) {
+        uint32_t c = bytes[i] | (uint32_t(bytes[i + 1]) << 8);
+        if (c >= 0xD800 && c < 0xDC00 && i + 3 < bytes.size()) {
+            uint32_t low = bytes[i + 2] | (uint32_t(bytes[i + 3]) << 8);
+            c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+            i += 2;
+        }
+        if (c < 0x80) {
+            out += char(c);
+        } else if (c < 0x800) {
+            out += char(0xC0 | (c >> 6));
+            out += char(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            out += char(0xE0 | (c >> 12));
+            out += char(0x80 | ((c >> 6) & 0x3F));
+            out += char(0x80 | (c & 0x3F));
+        } else {
+            out += char(0xF0 | (c >> 18));
+            out += char(0x80 | ((c >> 12) & 0x3F));
+            out += char(0x80 | ((c >> 6) & 0x3F));
+            out += char(0x80 | (c & 0x3F));
+        }
+    }
+    return out;
+#else
+    return std::string(bytes.begin(), bytes.end());
+#endif
+}
+
+std::string HomeDir() {
+    const char *home = std::getenv("HOME");
+    if (!home || !*home)
+        home = std::getenv("USERPROFILE");
+    return home ? home : "";
+}
+
+// The repository URL's base, `lore://host:port`.
+std::string RemoteBase(const std::string &url) {
+    size_t scheme = url.find("://");
+    if (scheme == std::string::npos)
+        return url;
+    size_t slash = url.find('/', scheme + 3);
+    return slash == std::string::npos ? url : url.substr(0, slash);
+}
+
+// A sign-in in progress or just finished.
+struct LoginState {
+    std::string remote, url, code, phase, message;
+};
+
+using Handler = std::function<void(const json::Value &result, const json::Value &error)>;
+
+class App : public ExplorerHost {
   public:
     App(bool test, std::string screenshot, const std::string &tab) : test_(test), screenshot_(std::move(screenshot)) {
         explorer_.SetTab(tab);
+        test_tab_ = tab;
     }
 
     bool Run(bool start_hidden);
+
+    // ExplorerHost: for the selected workspace.
+    void LoadHistory() override;
+    void LoadDir(const std::string &dir) override;
+    void LoadRevision(const std::string &signature) override;
+    void LoadFileHistory(const std::string &path) override;
+    void LoadChanges() override;
+    void Refresh() override;
+    void Sync() override;
+    void Submit(const std::string &message, const std::vector<std::string> &paths) override;
+    void SignIn() override;
 
   private:
     bool Initialize();
@@ -97,16 +152,27 @@ class App {
     void CreateTray();
     void UpdateTray();
     void HandleEvent(const uhdk_event &event);
+    void HandleRequestDone(const uhdk_request_result &result);
     void HandleIncoming();
     void HandleMessage(const json::Value &message);
+    void SetWorkspaces(const json::Value &list);
     void Draw(const uhdk_window_metrics &metrics);
     void DrawHeader();
+    void DrawLogin();
     void DrawSidebar();
+    void DrawAdd();
     void DrawFooter();
-    const Workspace *SelectedWorkspace() const;
+    const model::Workspace *SelectedWorkspace() const;
+    model::Repo &RepoOf(const std::string &id) { return repos_[id]; }
+    void Call(const std::string &method, const std::string &params, Handler handler = nullptr);
     void SyncAll();
+    void StartLogin(const std::string &remote);
+    void ListRepositories();
+    void ChooseFolder(uhdk_request_tag tag, const char *title);
+    void OpenUrl(const std::string &url);
     void Show();
     bool Connected() const { return client_ && client_->GetState() == ServiceClient::State::Connected && greeted_; }
+    void TestStep();
 
     bool test_;
     uhdk_session *session_ = nullptr;
@@ -125,17 +191,33 @@ class App {
     std::unique_ptr<ServiceClient> client_;
     bool greeted_ = false;
     std::string service_name_;
+    std::string liblore_, liblore_error_;
+    std::vector<std::string> accounts_; // "alice at localhost:18081"
     std::string error_;
-    std::vector<Workspace> workspaces_;
+    std::map<uint64_t, Handler> pending_;
+    std::vector<model::Workspace> workspaces_;
+    std::map<std::string, model::Repo> repos_;
     bool have_status_ = false;
     std::string selected_workspace_;
     Explorer explorer_;
+    LoginState login_;
+
+    // The ADD panel.
+    bool adding_ = false;
+    char server_[256] = "lore://localhost:41337";
+    char clone_into_[1024] = {};
+    std::vector<std::pair<std::string, std::string>> repositories_; // name, id
+    std::string repositories_note_;
+    std::string chosen_repository_;
 
     std::string tray_tooltip_;
     bool tray_sync_enabled_ = false;
     bool test_drawn_ = false;
     bool test_sync_sent_ = false;
-    bool test_saw_progress_ = false;
+    bool test_sync_done_ = false;
+    bool test_failed_ = false;
+    std::string test_tab_;
+    int test_settled_frames_ = 0;
     std::string screenshot_;
 
     void Screenshot(const uhdk_window_metrics &metrics);
@@ -259,13 +341,191 @@ void App::Show() {
     redraw_frames_ = 2;
 }
 
+void App::Call(const std::string &method, const std::string &params, Handler handler) {
+    if (!client_)
+        return;
+    uint64_t id = client_->Call(method, params);
+    if (handler)
+        pending_[id] = std::move(handler);
+}
+
 void App::SyncAll() {
     if (!Connected())
         return;
     for (const auto &w : workspaces_)
-        if (w.state != "syncing")
-            client_->Call("sync_now", "{\"workspace\":" + json::Quote(w.id) + "}");
+        if (w.state != "syncing" && w.signed_in)
+            Call("sync_now", "{\"workspace\":" + Q(w.id) + "}");
 }
+
+void App::OpenUrl(const std::string &url) {
+    Check(uhdk_shell_open_url_async(session_, Text(url), kOpenUrlTag), "open url");
+}
+
+void App::ChooseFolder(uhdk_request_tag tag, const char *title) {
+    uhdk_file_dialog_desc desc = {};
+    desc.struct_size = sizeof desc;
+    desc.kind = UHDK_DIALOG_OPEN_DIRECTORY;
+    desc.parent = window_;
+    desc.title = {title, std::strlen(title)};
+    desc.accept_label = {"Choose", 6};
+    if (!Check(uhdk_file_dialog_show_async(session_, &desc, tag), "folder dialog"))
+        error_ = "cannot show a folder dialog here; type the path";
+}
+
+// ---- ExplorerHost
+
+void App::LoadHistory() {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w)
+        return;
+    std::string id = w->id;
+    model::Repo &repo = RepoOf(id);
+    repo.history = model::Load::Loading;
+    unsigned generation = repo.generation;
+    Call("history", "{\"workspace\":" + Q(id) + "}", [this, id, generation](const json::Value &result, const json::Value &error) {
+        model::Repo &repo = RepoOf(id);
+        if (repo.generation != generation)
+            return;
+        if (error.is_object()) {
+            repo.history = model::Load::Failed;
+            repo.history_error = error["message"].str();
+            return;
+        }
+        repo.branches = model::ParseBranches(result["branches"]);
+        repo.revisions = model::ParseRevisions(result["revisions"]);
+        repo.history = model::Load::Ready;
+    });
+}
+
+void App::LoadDir(const std::string &dir) {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w)
+        return;
+    std::string id = w->id;
+    model::Repo &repo = RepoOf(id);
+    repo.dir_state[dir] = model::Load::Loading;
+    unsigned generation = repo.generation;
+    Call("files", "{\"workspace\":" + Q(id) + ",\"path\":" + Q(dir) + "}",
+         [this, id, dir, generation](const json::Value &result, const json::Value &error) {
+             model::Repo &repo = RepoOf(id);
+             if (repo.generation != generation)
+                 return;
+             if (error.is_object()) {
+                 repo.dir_state[dir] = model::Load::Failed;
+                 repo.dir_errors[dir] = error["message"].str();
+                 return;
+             }
+             repo.dirs[dir] = model::ParseEntries(result["entries"]);
+             repo.dir_state[dir] = model::Load::Ready;
+         });
+}
+
+void App::LoadRevision(const std::string &signature) {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w || signature.empty())
+        return;
+    std::string id = w->id;
+    RepoOf(id).revisions_loading.insert(signature);
+    Call("revision", "{\"workspace\":" + Q(id) + ",\"signature\":" + Q(signature) + "}",
+         [this, id, signature](const json::Value &result, const json::Value &error) {
+             model::Repo &repo = RepoOf(id);
+             repo.revisions_loading.erase(signature);
+             // A revision's changes never change; keep them across resets.
+             repo.revision_changes[signature] = error.is_object() ? std::vector<model::Change>{}
+                                                                  : model::ParseChanges(result["changes"]);
+         });
+}
+
+void App::LoadFileHistory(const std::string &path) {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w)
+        return;
+    std::string id = w->id;
+    model::Repo &repo = RepoOf(id);
+    repo.file_history_loading.insert(path);
+    unsigned generation = repo.generation;
+    Call("file_history", "{\"workspace\":" + Q(id) + ",\"path\":" + Q(path) + "}",
+         [this, id, path, generation](const json::Value &result, const json::Value &error) {
+             model::Repo &repo = RepoOf(id);
+             if (repo.generation != generation)
+                 return;
+             repo.file_history_loading.erase(path);
+             repo.file_history[path] = error.is_object() ? std::vector<model::Revision>{}
+                                                         : model::ParseRevisions(result["revisions"]);
+         });
+}
+
+void App::LoadChanges() {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w)
+        return;
+    std::string id = w->id;
+    RepoOf(id).changes_state = model::Load::Loading;
+    Call("changes", "{\"workspace\":" + Q(id) + "}", [this, id](const json::Value &result, const json::Value &error) {
+        model::Repo &repo = RepoOf(id);
+        if (error.is_object()) {
+            repo.changes_state = model::Load::Failed;
+            error_ = error["message"].str();
+            return;
+        }
+        repo.changes = model::ParseChanges(result["changes"]);
+        repo.changes_state = model::Load::Ready;
+    });
+}
+
+void App::Refresh() {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w)
+        return;
+    RepoOf(w->id).Reset();
+    Call("refresh", "{\"workspace\":" + Q(w->id) + "}");
+}
+
+void App::Sync() {
+    if (const model::Workspace *w = SelectedWorkspace())
+        Call("sync_now", "{\"workspace\":" + Q(w->id) + "}");
+}
+
+void App::Submit(const std::string &message, const std::vector<std::string> &paths) {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w)
+        return;
+    std::string list = "[";
+    for (size_t i = 0; i < paths.size(); ++i)
+        list += (i ? "," : "") + Q(paths[i]);
+    list += "]";
+    Call("submit", "{\"workspace\":" + Q(w->id) + ",\"message\":" + Q(message) + ",\"paths\":" + list + "}");
+}
+
+void App::SignIn() {
+    if (const model::Workspace *w = SelectedWorkspace())
+        StartLogin(RemoteBase(w->remote));
+}
+
+void App::StartLogin(const std::string &remote) {
+    if (remote.empty())
+        return;
+    login_ = {remote, "", "", "starting", ""};
+    Call("login", "{\"remote\":" + Q(remote) + "}");
+}
+
+void App::ListRepositories() {
+    repositories_.clear();
+    chosen_repository_.clear();
+    repositories_note_ = "reading";
+    std::string remote = server_;
+    Call("repositories", "{\"remote\":" + Q(remote) + "}", [this](const json::Value &result, const json::Value &error) {
+        if (error.is_object()) {
+            repositories_note_ = error["message"].str();
+            return;
+        }
+        for (const auto &item : result["repositories"].items())
+            repositories_.push_back({item["name"].str(), item["id"].str()});
+        repositories_note_ = repositories_.empty() ? "no repositories you can read" : "";
+    });
+}
+
+// ---- Events
 
 void App::HandleEvent(const uhdk_event &event) {
     if (platform_ready_)
@@ -301,11 +561,41 @@ void App::HandleEvent(const uhdk_event &event) {
             SyncAll();
         break;
     }
+    case UHDK_EVENT_REQUEST_DONE:
+        HandleRequestDone(*static_cast<const uhdk_request_result *>(event.data));
+        redraw_frames_ = 2;
+        break;
     case UHDK_EVENT_WAKE:
         break;
     default:
         redraw_frames_ = 2;
         break;
+    }
+}
+
+void App::HandleRequestDone(const uhdk_request_result &result) {
+    if (result.tag != kOpenFolderTag && result.tag != kCloneFolderTag)
+        return;
+    if (result.status != UHDK_STATUS_OK || !result.data)
+        return; // cancelled
+    const auto *files = static_cast<const uhdk_file_list *>(result.data);
+    if (!files->len)
+        return;
+    std::string path = NativePath(files->ptr[0]);
+    if (path.empty())
+        return;
+    if (result.tag == kOpenFolderTag) {
+        Call("workspace_add", "{\"path\":" + Q(path) + "}", [this](const json::Value &result, const json::Value &error) {
+            if (error.is_object()) {
+                error_ = error["message"].str();
+                return;
+            }
+            selected_workspace_ = result["id"].str();
+            adding_ = false;
+        });
+    } else {
+        std::string name = chosen_repository_.substr(chosen_repository_.rfind('/') + 1);
+        std::snprintf(clone_into_, sizeof clone_into_, "%s/%s", path.c_str(), name.c_str());
     }
 }
 
@@ -321,8 +611,11 @@ void App::HandleIncoming() {
         case ServiceClient::Incoming::Kind::Disconnected:
             greeted_ = false;
             have_status_ = false;
+            pending_.clear();
             for (auto &w : workspaces_)
                 w.state = "unknown";
+            for (auto &[id, repo] : repos_)
+                repo.Reset();
             break;
         case ServiceClient::Incoming::Kind::Message:
             HandleMessage(incoming.message);
@@ -331,21 +624,64 @@ void App::HandleIncoming() {
     }
 }
 
+// New workspace state: a workspace that moved has its repository read again.
+void App::SetWorkspaces(const json::Value &list) {
+    std::vector<model::Workspace> next = model::ParseWorkspaces(list, workspaces_);
+    for (const auto &w : next) {
+        for (const auto &old : workspaces_)
+            if (old.id == w.id && (old.signature != w.signature || old.branch != w.branch || old.changes != w.changes ||
+                                   old.ahead != w.ahead || (old.state == "syncing" && w.state != "syncing")))
+                RepoOf(w.id).Reset();
+    }
+    workspaces_ = std::move(next);
+}
+
 void App::HandleMessage(const json::Value &message) {
     const std::string &method = message["method"].str();
     if (!method.empty()) {
         const json::Value &params = message["params"];
         if (method == "workspaces") {
-            workspaces_ = ParseWorkspaces(params, workspaces_);
+            SetWorkspaces(params);
         } else if (method == "activity") {
             for (auto &w : workspaces_)
                 if (w.id == params["workspace"].str()) {
+                    w.activity.kind = params["kind"].str();
                     w.activity.phase = params["phase"].str();
                     w.activity.message = params["message"].str();
                     w.activity.progress = float(params["progress"].num(-1));
-                    if (test_ && w.activity.phase == "running" && w.activity.progress >= 0.5f)
-                        test_saw_progress_ = true;
+                    bool done = w.activity.phase == "finished";
+                    if (w.activity.phase == "failed")
+                        error_ = w.name + ": " + w.activity.message;
+                    if (done && w.activity.kind == "submit" && w.id == selected_workspace_) {
+                        explorer_.ClearMessage();
+                        RepoOf(w.id).unchecked.clear();
+                    }
+                    if (done || w.activity.phase == "failed")
+                        RepoOf(w.id).Reset();
+                    if (test_ && w.activity.kind == "sync" && (done || w.activity.phase == "failed")) {
+                        test_sync_done_ = true;
+                        if (!done) {
+                            std::fprintf(stderr, "forge-desktop: --test: sync failed: %s\n", w.activity.message.c_str());
+                            test_failed_ = true;
+                        }
+                    }
                 }
+        } else if (method == "login") {
+            login_.remote = params["remote"].str();
+            login_.phase = params["phase"].str();
+            login_.message = params["message"].str();
+            if (login_.phase == "waiting") {
+                bool first = login_.url.empty();
+                login_.url = params["url"].str();
+                login_.code = params["code"].str();
+                if (first && !login_.url.empty())
+                    OpenUrl(login_.url);
+            } else if (login_.phase == "failed") {
+                error_ = "sign-in failed: " + login_.message;
+                login_ = {};
+            } else if (login_.phase == "done") {
+                Call("status", "{}");
+            }
         }
         return;
     }
@@ -362,14 +698,38 @@ void App::HandleMessage(const json::Value &message) {
         }
         return;
     }
+    if (id.is_number()) {
+        auto handler = pending_.find(uint64_t(id.num()));
+        if (handler != pending_.end()) {
+            Handler run = std::move(handler->second);
+            pending_.erase(handler);
+            run(message["result"], error);
+            return;
+        }
+    }
     if (error.is_object()) {
         error_ = error["message"].str();
         return;
     }
     const json::Value &result = message["result"];
     if (result.has("workspaces")) {
-        workspaces_ = ParseWorkspaces(result["workspaces"], workspaces_);
+        SetWorkspaces(result["workspaces"]);
         have_status_ = true;
+        const json::Value &liblore = result["liblore"];
+        liblore_ = liblore["loaded"]["version"].str();
+        liblore_error_ = liblore["missing"]["error"].str();
+        accounts_.clear();
+        for (const auto &account : result["accounts"].items()) {
+            std::string where = account["auth_url"].str();
+            size_t scheme = where.find("://");
+            if (scheme != std::string::npos)
+                where = where.substr(scheme + 3);
+            std::string name = account["name"].str();
+            accounts_.push_back((name.empty() ? std::string("signed in") : name) + " at " + where);
+        }
+        // Offer the server of the first workspace for cloning.
+        if (!workspaces_.empty() && !workspaces_[0].remote.empty() && !std::strcmp(server_, "lore://localhost:41337"))
+            std::snprintf(server_, sizeof server_, "%s", RemoteBase(workspaces_[0].remote).c_str());
     }
 }
 
@@ -428,21 +788,58 @@ static ImU32 StateColour(const std::string &state) {
     return theme::kRaised;
 }
 
-const Workspace *App::SelectedWorkspace() const {
+const model::Workspace *App::SelectedWorkspace() const {
     for (const auto &w : workspaces_)
         if (w.id == selected_workspace_)
             return &w;
     return workspaces_.empty() ? nullptr : &workspaces_.front();
 }
 
+// A sign-in waiting for approval in the browser: its code, and a way back to the page.
+void App::DrawLogin() {
+    if (login_.phase.empty())
+        return;
+    if (login_.phase == "done") {
+        if (theme::Button("X"))
+            login_ = {};
+        ImGui::SameLine(0, 12);
+        ImGui::AlignTextToFramePadding();
+        std::string text = "signed in" + (login_.message.empty() ? std::string() : " as " + login_.message) + " at " +
+                           login_.remote;
+        theme::TextColoured(theme::kGreen, text.c_str());
+        return;
+    }
+    if (theme::Button("X"))
+        login_ = {};
+    ImGui::SameLine(0, 12);
+    ImGui::AlignTextToFramePadding();
+    theme::TextColoured(theme::kSpark, "SIGN IN");
+    ImGui::SameLine(0, 12);
+    if (login_.url.empty()) {
+        theme::TextColoured(theme::kMuted, ("asking " + login_.remote).c_str());
+        return;
+    }
+    theme::TextColoured(theme::kMuted, "approve in the browser; code");
+    ImGui::SameLine(0, 8);
+    theme::Tag(login_.code.empty() ? "-" : login_.code.c_str(), theme::kSpark);
+    ImGui::SameLine(0, 12);
+    if (theme::Button("OPEN"))
+        OpenUrl(login_.url);
+    ImGui::SameLine(0, 12);
+    if (theme::Button("COPY CODE", !login_.code.empty()))
+        Check(uhdk_clipboard_write_text(session_, Text(login_.code)), "copy code");
+}
+
 void App::DrawSidebar() {
     theme::TextColoured(theme::kMuted, "WORKSPACES");
-    const Workspace *selected = SelectedWorkspace();
+    const model::Workspace *selected = adding_ ? nullptr : SelectedWorkspace();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 0});
     for (const auto &w : workspaces_) {
         ImGui::PushID(w.id.c_str());
-        if (theme::Row("ws", selected == &w, 38))
+        if (theme::Row("ws", selected == &w, 38)) {
             selected_workspace_ = w.id;
+            adding_ = false;
+        }
         ImVec2 p = ImGui::GetItemRectMin(), q = ImGui::GetItemRectMax();
         ImGui::GetWindowDrawList()->AddRectFilled({p.x + 8, p.y + 6}, {p.x + 16, p.y + 14}, StateColour(w.state));
         float right = q.x - 6;
@@ -452,20 +849,135 @@ void App::DrawSidebar() {
             right -= ImGui::CalcTextSize(percent).x;
             theme::TextAt({right, p.y + 2}, theme::kSpark, percent);
             right -= 8;
+        } else if (w.changes) {
+            std::string count = std::to_string(w.changes);
+            right -= ImGui::CalcTextSize(count.c_str()).x;
+            theme::TextAt({right, p.y + 2}, theme::kSpark, count.c_str());
+            right -= 8;
         }
         theme::TextAt({p.x + 24, p.y + 2}, theme::kPaper, w.name.c_str(), right);
-        theme::TextAt({p.x + 24, p.y + 19}, theme::kMuted, w.path.c_str(), q.x - 6);
+        std::string where = w.branch.empty() ? w.path : w.branch + "  " + w.path;
+        theme::TextAt({p.x + 24, p.y + 19}, theme::kMuted, where.c_str(), q.x - 6);
         ImGui::PopID();
     }
     ImGui::PopStyleVar();
-    if (Connected() && have_status_ && workspaces_.empty()) {
-        theme::TextColoured(theme::kPaper, "no workspaces");
-        ImGui::PushStyleColor(ImGuiCol_Text, theme::kMuted);
-        ImGui::TextWrapped("add [[workspace]] to %s", paths_.config_file.c_str());
-        ImGui::PopStyleColor();
+    if (Connected() && have_status_ && workspaces_.empty())
+        theme::TextColoured(theme::kMuted, "no workspaces");
+    ImGui::Dummy({0, 4});
+    if (theme::Button("ADD", Connected(), workspaces_.empty()))
+        adding_ = true;
+    if (selected && !adding_) {
+        ImGui::SameLine(0, 12);
+        if (theme::Button("FORGET", Connected() && selected->state != "syncing")) {
+            std::string id = selected->id;
+            Call("workspace_remove", "{\"workspace\":" + Q(id) + "}", [this, id](const json::Value &, const json::Value &error) {
+                if (error.is_object())
+                    error_ = error["message"].str();
+                else
+                    repos_.erase(id);
+            });
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("stop looking after this workspace; its files stay");
     }
     ImGui::Dummy({0, 8});
-    explorer_.DrawBranches();
+    if (selected && !adding_)
+        explorer_.DrawBranches(RepoOf(selected->id));
+}
+
+// Adding a workspace: an existing working copy, or a clone of a repository on a server.
+void App::DrawAdd() {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::kPanel);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12, 10});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8, 8});
+    ImGui::BeginChild("add", {0, 0}, ImGuiChildFlags_Borders);
+    theme::TextColoured(theme::kPaper, "ADD WORKSPACE");
+    if (!workspaces_.empty()) {
+        ImGui::SameLine(ImGui::GetContentRegionMax().x - theme::ButtonWidth("CLOSE"));
+        if (theme::Button("CLOSE"))
+            adding_ = false;
+    }
+    theme::Rule();
+
+    theme::TextColoured(theme::kMuted, "OPEN A WORKING COPY");
+    if (theme::Button("CHOOSE FOLDER", Connected()))
+        ChooseFolder(kOpenFolderTag, "Open a Lore working copy");
+    theme::Rule();
+
+    theme::TextColoured(theme::kMuted, "CLONE");
+    ImGui::AlignTextToFramePadding();
+    theme::TextColoured(theme::kMuted, "SERVER");
+    ImGui::SameLine(80);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::kInk);
+    ImGui::SetNextItemWidth(320);
+    ImGui::InputText("##server", server_, sizeof server_);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 12);
+    if (theme::Button("SIGN IN", Connected() && server_[0]))
+        StartLogin(RemoteBase(server_));
+    ImGui::SameLine(0, 12);
+    if (theme::Button("LIST", Connected() && server_[0], true))
+        ListRepositories();
+    if (!accounts_.empty()) {
+        std::string who;
+        for (const auto &account : accounts_)
+            who += (who.empty() ? "" : ", ") + account;
+        theme::TextColoured(theme::kMuted, who.c_str());
+    }
+
+    const float list_h = std::max(120.0f, ImGui::GetContentRegionAvail().y - 110);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::kInk);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {1, 1});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 0});
+    ImGui::BeginChild("repositories", {0, list_h}, ImGuiChildFlags_Borders);
+    if (!repositories_note_.empty()) {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::Dummy({0, 20});
+        theme::TextAt({p.x + 8, p.y + 2}, theme::kMuted, repositories_note_.c_str(), p.x + ImGui::GetContentRegionAvail().x);
+    }
+    for (const auto &[name, id] : repositories_) {
+        ImGui::PushID(id.c_str());
+        if (theme::Row("repo", chosen_repository_ == name, 20)) {
+            chosen_repository_ = name;
+            std::string leaf = name.substr(name.rfind('/') + 1);
+            std::string home = HomeDir();
+            std::snprintf(clone_into_, sizeof clone_into_, "%s/lore/%s", home.c_str(), leaf.c_str());
+        }
+        ImVec2 p = ImGui::GetItemRectMin();
+        theme::TextAt({p.x + 8, p.y + 2}, theme::kPaper, name.c_str(), ImGui::GetItemRectMax().x);
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    ImGui::AlignTextToFramePadding();
+    theme::TextColoured(theme::kMuted, "INTO");
+    ImGui::SameLine(80);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::kInk);
+    ImGui::SetNextItemWidth(std::max(200.0f, ImGui::GetContentRegionAvail().x - theme::ButtonWidth("CHOOSE") -
+                                                 theme::ButtonWidth("CLONE") - 24));
+    ImGui::InputText("##into", clone_into_, sizeof clone_into_);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 12);
+    if (theme::Button("CHOOSE", !chosen_repository_.empty()))
+        ChooseFolder(kCloneFolderTag, "Clone into a folder in");
+    ImGui::SameLine(0, 12);
+    if (theme::Button("CLONE", Connected() && !chosen_repository_.empty() && clone_into_[0], true)) {
+        std::string url = RemoteBase(server_) + "/" + chosen_repository_;
+        Call("workspace_clone", "{\"url\":" + Q(url) + ",\"path\":" + Q(clone_into_) + "}",
+             [this](const json::Value &result, const json::Value &error) {
+                 if (error.is_object()) {
+                     error_ = error["message"].str();
+                     return;
+                 }
+                 selected_workspace_ = result["id"].str();
+                 adding_ = false;
+             });
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
 }
 
 void App::DrawFooter() {
@@ -483,10 +995,22 @@ void App::DrawFooter() {
 
     ImVec2 p = ImGui::GetCursorScreenPos();
     float right = p.x + ImGui::GetContentRegionAvail().x;
-    std::string status = Connected() ? service_name_
-                         : client_   ? (client_->Detail().empty() ? "looking for service" : client_->Detail())
-                                     : error_;
-    theme::TextAt({p.x, p.y + 4}, theme::kMuted, status.c_str(), right - buttons_w - 12);
+    std::string status;
+    ImU32 colour = theme::kMuted;
+    if (Connected()) {
+        status = service_name_;
+        if (!liblore_.empty())
+            status += "  liblore " + liblore_;
+        if (!liblore_error_.empty()) {
+            status += "  no liblore: " + liblore_error_;
+            colour = theme::kRed;
+        }
+        for (const auto &account : accounts_)
+            status += "  " + account;
+    } else {
+        status = client_ ? (client_->Detail().empty() ? "looking for service" : client_->Detail()) : error_;
+    }
+    theme::TextAt({p.x, p.y + 4}, colour, status.c_str(), right - buttons_w - 12);
     ImGui::SetCursorScreenPos({right - buttons_w, p.y});
     for (size_t i = 0; i < buttons.size(); ++i) {
         if (i)
@@ -518,6 +1042,7 @@ void App::Draw(const uhdk_window_metrics &metrics) {
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
     DrawHeader();
+    DrawLogin();
 
     if (!error_.empty()) {
         if (theme::Button("X"))
@@ -539,15 +1064,11 @@ void App::Draw(const uhdk_window_metrics &metrics) {
     ImGui::SameLine(0, 16);
     ImGui::BeginChild("explorer", {0, -footer}, ImGuiChildFlags_None);
     ImGui::PopStyleColor();
-    WorkspaceView view;
-    const Workspace *w = SelectedWorkspace();
-    view.name = w ? w->name : "sample";
-    view.syncing = w && w->state == "syncing";
-    view.progress = w ? w->activity.progress : -1;
-    view.message = w ? w->activity.message : "";
-    view.can_sync = w && Connected();
-    if (explorer_.Draw(view) && w)
-        client_->Call("sync_now", "{\"workspace\":" + json::Quote(w->id) + "}");
+    const model::Workspace *w = SelectedWorkspace();
+    if (adding_ || (!w && Connected() && have_status_))
+        DrawAdd();
+    else if (w)
+        explorer_.Draw(*w, RepoOf(w->id), *this, Connected());
     ImGui::EndChild();
 
     DrawFooter();
@@ -561,6 +1082,47 @@ void App::Draw(const uhdk_window_metrics &metrics) {
     gl_.ClearColor(clear.x, clear.y, clear.z, 1.0f);
     gl_.Clear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+// --test: with workspaces, sync the first, then wait until the explorer has what it shows on
+// the chosen tab. Without, an answered status is enough.
+void App::TestStep() {
+    if (!Connected() || !have_status_)
+        return;
+    bool ready = workspaces_.empty();
+    if (!workspaces_.empty()) {
+        const model::Workspace &w = workspaces_[0];
+        if (!test_sync_sent_ && w.state != "unknown" && w.state != "syncing") {
+            test_sync_sent_ = true;
+            Call("sync_now", "{\"workspace\":" + Q(w.id) + "}", [this](const json::Value &, const json::Value &error) {
+                if (error.is_object()) {
+                    std::fprintf(stderr, "forge-desktop: --test: sync_now: %s\n", error["message"].str().c_str());
+                    test_failed_ = true;
+                }
+            });
+        }
+        const model::Repo &repo = RepoOf(w.id);
+        // The sidebar's branches come from history, which not every tab asks for.
+        if (test_sync_done_ && w.state != "syncing" && repo.history == model::Load::None)
+            LoadHistory();
+        ready = test_sync_done_ && w.state != "syncing" && repo.history == model::Load::Ready;
+        if (test_tab_ == "files" || test_tab_.empty()) {
+            auto root = repo.dir_state.find("");
+            ready = ready && root != repo.dir_state.end() && root->second == model::Load::Ready;
+        } else if (test_tab_ == "changes") {
+            ready = ready && repo.changes_state == model::Load::Ready;
+        } else if (test_tab_ == "graph" || test_tab_ == "tree") {
+            ready = ready && repo.revisions_loading.empty();
+        }
+    }
+    if (!ready) {
+        test_settled_frames_ = 0;
+        return;
+    }
+    // A few frames for answers asked for while drawing to land and be drawn.
+    if (++test_settled_frames_ < 3)
+        return;
+    test_drawn_ = true;
 }
 
 void App::Screenshot(const uhdk_window_metrics &metrics) {
@@ -595,7 +1157,7 @@ bool App::Run(bool start_hidden) {
         CreateTray();
     hide_when_tray_ready_ = start_hidden;
 
-    const uint64_t deadline = uhdk_get_time_ns(session_) + 20'000'000'000ull;
+    const uint64_t deadline = uhdk_get_time_ns(session_) + 60'000'000'000ull;
     if (test_)
         Check(uhdk_set_wake_deadline(session_, deadline), "set test deadline");
 
@@ -604,20 +1166,19 @@ bool App::Run(bool start_hidden) {
         for (uint64_t i = 0; i < frame.events.len; ++i)
             HandleEvent(frame.events.ptr[i]);
         HandleIncoming();
-        if (test_ && !quitting_ && uhdk_get_time_ns(session_) >= deadline) {
-            std::fprintf(stderr, "forge-desktop: --test: the service did not answer in time (%s)\n",
-                         client_ ? client_->Detail().c_str() : error_.c_str());
+        if (test_ && !quitting_ && (test_failed_ || uhdk_get_time_ns(session_) >= deadline)) {
+            if (!test_failed_)
+                std::fprintf(stderr, "forge-desktop: --test: not done in time (%s)\n",
+                             client_ ? client_->Detail().c_str() : error_.c_str());
             ok = false;
             uhdk_quit(session_);
         }
         if (!quitting_ && frame.drawable) {
             Draw(frame.metrics);
-            if (test_ && Connected() && have_status_ && !test_sync_sent_ && !workspaces_.empty()) {
-                test_sync_sent_ = true;
-                client_->Call("sync_now", "{\"workspace\":" + json::Quote(workspaces_[0].id) + "}");
-            }
-            if (test_ && Connected() && have_status_ && (workspaces_.empty() || test_saw_progress_)) {
-                if (test_drawn_) {
+            if (test_) {
+                bool was_drawn = test_drawn_;
+                TestStep();
+                if (was_drawn) {
                     if (!screenshot_.empty())
                         Screenshot(frame.metrics);
                     std::printf("forge-desktop: --test: PASS (%s, %zu workspaces)\n", service_name_.c_str(),
@@ -627,7 +1188,6 @@ bool App::Run(bool start_hidden) {
                     quitting_ = true;
                     uhdk_quit(session_);
                 }
-                test_drawn_ = true;
             }
         }
         if (!Check(uhdk_end_frame(session_), "end frame")) {
@@ -651,7 +1211,7 @@ bool App::Run(bool start_hidden) {
         ok = false;
     Shutdown();
     uhdk_close(session_);
-    return ok;
+    return ok && !test_failed_;
 }
 
 } // namespace
@@ -674,6 +1234,9 @@ int main(int argc, char **argv) {
             test = true;
         } else if (!std::strcmp(argv[i], "--service") && i + 1 < argc) {
             platform::SetServiceExecutable(argv[++i]);
+        } else if (!std::strncmp(argv[i], "--liblore=", 10)) {
+            // Read by the service this GUI starts.
+            platform::SetEnv("LORE_FORGE_LIBLORE", argv[i] + 10);
         } else if (!std::strcmp(argv[i], "--config-from") && i + 1 < argc) {
             config_from = argv[++i];
         } else if (!std::strcmp(argv[i], "--tab") && i + 1 < argc) {
@@ -681,10 +1244,10 @@ int main(int argc, char **argv) {
         } else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) {
             screenshot = argv[++i];
         } else {
-            std::fprintf(stderr, "Usage: forge-desktop [--hidden] [--service PATH]\n"
+            std::fprintf(stderr, "Usage: forge-desktop [--hidden] [--service PATH] [--liblore=PATH]\n"
                                  "       forge-desktop --licenses\n"
-                                 "       forge-desktop --test [--service PATH] [--config-from FILE] [--screenshot FILE]\n"
-                                 "                         [--tab files|graph|tree]\n");
+                                 "       forge-desktop --test [--service PATH] [--liblore=PATH] [--config-from FILE]\n"
+                                 "                         [--screenshot FILE] [--tab files|graph|tree|changes]\n");
             return 2;
         }
     }

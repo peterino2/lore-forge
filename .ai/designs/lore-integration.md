@@ -200,8 +200,8 @@ verify:
 
 Verified against the v0.14.0 GitHub release:
 
-- Each release publishes `lore-<version>-<target>.tar.gz` and `loreserver-<version>-<target>.tar.gz`
-  for `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, plus
+- Each release publishes `lore-<version>-<target>.tar.gz`, `loreserver-<version>-<target>.tar.gz`
+  and `liblore-<version>-<target>.tar.gz` (the C library and `lore.h`; a zip on Windows) for `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, plus
   Windows and `-debug` variants. There is no Intel macOS build.
 - GitHub records a SHA-256 for every asset, which `scripts/fetch-lore.sh --pin` copies into
   `lore.lock`.
@@ -212,6 +212,12 @@ Verified against the v0.14.0 GitHub release:
   `[server.quic.certificate]`, it generates a self-signed certificate on every start.
 - On macOS the `lore` CLI stores the key for its token store in the keychain
   (`tokenstore_encryption_key`). Each process asks for access until "Always Allow" is chosen.
+  `LORE_AUTH_STORE=fallback` keeps the key in a file beside the store (`LORE_AUTH_PATH`)
+  instead, which is how `scripts/e2e-lore.sh` runs without prompts. Programs linking liblore
+  read those two variables but not the CLI's `[auth]` config.
+- liblore and the CLI share logins through that store. A login made through liblore's
+  `auth_login_interactive` goes through the same device flow as `lore auth login`. What the
+  desktop client found about liblore is in [desktop-client.md](desktop-client.md#liblore).
 - v0.14.0's `user.proto` differs from `6b12f00` only in comments, so the vendored proto matches.
 
 ## Reading repositories

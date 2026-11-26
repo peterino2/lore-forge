@@ -2,7 +2,8 @@
 // forge-service (Rust) with Cargo, installing both into zig-out/bin/ so the GUI can start the
 // service beside it.
 //
-//   zig build                 build and install both
+//   zig build                 build and install both, and liblore (fetched by
+//                             scripts/fetch-lore.sh) beside the service
 //   zig build run             run the GUI (it starts the service when none is running)
 //   zig build test            the GUI's --test smoke run (private service), then cargo test
 //   zig build check           compile the GUI only (any -Dtarget)
@@ -36,7 +37,7 @@ pub fn build(b: *std.Build) void {
         .files = &.{
             "gui/src/main.cpp",
             "gui/src/explorer.cpp",
-            "gui/src/sample_repo.cpp",
+            "gui/src/model.cpp",
             "gui/src/json.cpp",
             "gui/src/platform.cpp",
             "gui/src/png.cpp",
@@ -74,6 +75,7 @@ pub fn build(b: *std.Build) void {
     const service_exe = if (target.result.os.tag == .windows) "forge-service.exe" else "forge-service";
     var service_built: ?std.Build.LazyPath = null;
     var cargo_step: ?*std.Build.Step = null;
+    var liblore: ?std.Build.LazyPath = null;
     if (with_service) {
         const release = optimize != .debug;
         const cargo = b.addSystemCommand(&.{ "cargo", "build", "--quiet", "--package", "forge-service", "--manifest-path" });
@@ -86,6 +88,20 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&install.step);
         service_built = built;
         cargo_step = &cargo.step;
+
+        // The service loads liblore from beside itself. The pinned release is fetched once into
+        // ../.lore/ and copied from there; Windows builds of the service are done by hand.
+        if (target.result.os.tag != .windows) {
+            const library = if (target.result.os.tag == .macos) "liblore.dylib" else "liblore.so";
+            const fetch = b.addSystemCommand(&.{"../scripts/fetch-lore.sh"});
+            fetch.setCwd(b.path("."));
+            fetch.addArg("--liblore-to");
+            const fetched = fetch.addOutputFileArg(library);
+            fetch.addFileInput(b.path("../lore.lock"));
+            const install_lib = b.addInstallBinFile(fetched, library);
+            b.getInstallStep().dependOn(&install_lib.step);
+            liblore = fetched;
+        }
     }
 
     // `run` and `test` run the GUI from Zig's cache, so they name the service explicitly.
@@ -94,6 +110,7 @@ pub fn build(b: *std.Build) void {
         run.addArg("--service");
         run.addFileArg(built);
         run.step.dependOn(cargo_step.?);
+        if (liblore) |library| run.addPrefixedFileArg("--liblore=", library);
     }
     run.addPassthruArgs();
     b.step("run", "Run forge-desktop").dependOn(&run.step);
@@ -103,6 +120,7 @@ pub fn build(b: *std.Build) void {
         const smoke = b.addRunArtifact(gui);
         smoke.addArg("--service");
         smoke.addFileArg(built);
+        if (liblore) |library| smoke.addPrefixedFileArg("--liblore=", library);
         smoke.addArg("--test");
         smoke.has_side_effects = true;
         smoke.step.dependOn(cargo_step.?);

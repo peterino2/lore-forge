@@ -24,18 +24,26 @@ tokens Lore verifies, per-repository permissions, and a self-hosted forge UI on 
   Set `LORE_BIN_DIR` to test another build, and `LORE_PORT`/`FORGE_PORT` to run it beside a
   deployment started by `scripts/start.sh`. Run it after any change to the issuer, registry or
   directory, and whenever the Lore version moves. `SMOKE=1` stops after one login and push.
-  On macOS each `lore` process asks for keychain access until "Always Allow" is chosen, so do a
-  smoke run first and tell the owner a prompt is coming.
+  It also drives the desktop `forge-service` through `scripts/desktop-e2e.py`, so run it after
+  service changes too; `NO_DESKTOP=1` skips that. Its logins use `LORE_AUTH_STORE=fallback`,
+  so it never asks for the keychain.
 - To move Lore: `scripts/fetch-lore.sh --pin vX.Y.Z`, then the e2e test, then update the version
-  recorded in [lore-integration.md](.ai/designs/lore-integration.md).
+  recorded in [lore-integration.md](.ai/designs/lore-integration.md). If `lore.h` changed,
+  regenerate the bindings (`cargo run -p lore-sys-gen -- .lore/vX.Y.Z/lore.h` in `desktop/`,
+  after `scripts/fetch-lore.sh --liblore`) and bump `lore_sys::INTERFACE_VERSION`.
 
 - The desktop client in `desktop/` builds separately with Zig 0.17.1 and Cargo:
   - `cd desktop && zig build test` runs its Rust tests and the GUI's self-test against a
     private service;
   - `zig build check -Dtarget=x86_64-windows-gnu` cross-compiles the GUI;
   - `cargo clippy --all-targets` in `desktop/` should stay clean;
-  - `forge-desktop --test --config-from <toml> --screenshot <png>` captures the window, for
-    checking UI changes without screen-recording permission.
+  - `forge-desktop --test --config-from <toml> --screenshot <png> [--tab files|graph|tree|changes]`
+    captures the window, for checking UI changes without screen-recording permission. With
+    workspaces it syncs the first and waits for the tab's data, so it needs a live server and
+    a login (`LORE_AUTH_PATH`); a held e2e run (`HOLD=1 KEEP_WORK=1`) provides both.
+  - The service finds liblore through `LORE_FORGE_LIBLORE` or beside its executable;
+    `forge-desktop --liblore=PATH` passes it on. Outside the e2e, the real service on macOS
+    asks for keychain access once per binary unless `LORE_AUTH_STORE=fallback` is set.
 
 ## Where things are
 
@@ -48,9 +56,9 @@ tokens Lore verifies, per-repository permissions, and a self-hosted forge UI on 
 | `crates/forge-web` | axum routes: issuer endpoints, pages (maud), CSRF and security headers |
 | `crates/lore-forge` | The binary: `serve`, `loreserver-config`, `generate-secret-key`, `create-user` |
 | `scripts/start.sh` | Starts a deployment from `run/` (git-ignored): settings, secret key, both servers |
-| `scripts/fetch-lore.sh`, `lore.lock` | Downloads the pinned Lore release into `.lore/` (git-ignored), checking SHA-256 |
-| `scripts/e2e-lore.sh` | End-to-end test against real Lore |
-| `desktop/` | The desktop client: `gui/` (C++ tray app), `service/` and `protocol/` (Rust), `vendor/` (UHDK, Dear ImGui) |
+| `scripts/fetch-lore.sh`, `lore.lock` | Downloads the pinned Lore release into `.lore/` (git-ignored), checking SHA-256; `--liblore` fetches liblore and `lore.h` |
+| `scripts/e2e-lore.sh`, `scripts/desktop-e2e.py` | End-to-end test against real Lore, including the desktop service |
+| `desktop/` | The desktop client: `gui/` (C++ tray app), `service/` and `protocol/` (Rust), `lore-sys/` (liblore bindings; `gen/` regenerates them), `vendor/` (UHDK, Dear ImGui) |
 
 - [.ai/designs/](.ai/designs/) holds the design documents. Start with
   [architecture-overview.md](.ai/designs/architecture-overview.md), which links to the rest.

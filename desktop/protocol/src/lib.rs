@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 /// The protocol version this build speaks.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Overrides the directory holding the socket, configuration and log, for tests and for
 /// running more than one service.
@@ -24,7 +24,23 @@ pub const DIR_ENV: &str = "LORE_FORGE_DESKTOP_DIR";
 pub mod methods {
     pub const HELLO: &str = "hello";
     pub const STATUS: &str = "status";
+    /// Re-reads a workspace's position and scans it for local changes.
+    pub const REFRESH: &str = "refresh";
+    /// Pulls the branch tip into a workspace, keeping local edits.
     pub const SYNC_NOW: &str = "sync_now";
+    /// Stages the given files, commits them and pushes: [`SubmitParams`].
+    pub const SUBMIT: &str = "submit";
+    pub const CHANGES: &str = "changes";
+    pub const HISTORY: &str = "history";
+    pub const REVISION: &str = "revision";
+    pub const FILES: &str = "files";
+    pub const FILE_HISTORY: &str = "file_history";
+    /// Starts a sign-in to a remote; progress follows as [`super::events::LOGIN`].
+    pub const LOGIN: &str = "login";
+    pub const REPOSITORIES: &str = "repositories";
+    pub const WORKSPACE_ADD: &str = "workspace_add";
+    pub const WORKSPACE_CLONE: &str = "workspace_clone";
+    pub const WORKSPACE_REMOVE: &str = "workspace_remove";
     pub const SHUTDOWN: &str = "shutdown";
 }
 
@@ -33,6 +49,8 @@ pub mod events {
     pub const ACTIVITY: &str = "activity";
     /// The workspace list changed: [`super::StatusResult`]'s `workspaces`.
     pub const WORKSPACES: &str = "workspaces";
+    /// A sign-in moved on: [`super::Login`].
+    pub const LOGIN: &str = "login";
 }
 
 /// JSON-RPC error codes. The standard ones, then ours from -32000.
@@ -50,6 +68,10 @@ pub mod codes {
     pub const NO_SUCH_WORKSPACE: i64 = -32002;
     /// The workspace is already doing something that conflicts.
     pub const BUSY: i64 = -32003;
+    /// liblore could not be loaded; the message says where the service looked.
+    pub const NO_LIBLORE: i64 = -32004;
+    /// liblore refused or failed the operation; the message is liblore's.
+    pub const LORE_ERROR: i64 = -32005;
 }
 
 /// A request from a frontend.
@@ -126,18 +148,66 @@ pub struct HelloResult {
 pub struct StatusResult {
     pub workspaces: Vec<Workspace>,
     pub uptime_s: u64,
+    /// liblore's version, or why it could not be loaded.
+    pub liblore: Liblore,
+    /// The stored sign-ins.
+    pub accounts: Vec<Account>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Liblore {
+    Loaded { version: String },
+    Missing { error: String },
+}
+
+/// A stored sign-in: one per auth service.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// The auth service, such as `oidc+https://forge.example.com`.
+    pub auth_url: String,
+    pub user_id: String,
+    /// The user's name, when known.
+    pub name: String,
+    pub expires_ms: u64,
 }
 
 /// A working copy the service looks after.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
-    /// Stable for the service's lifetime; frontends address the workspace by it.
+    /// Derived from the path, so it stays the same across restarts.
     pub id: String,
     pub name: String,
     pub path: String,
+    /// The repository's URL, `lore://host:port/owner/name`.
     pub remote: String,
     pub state: WorkspaceState,
     pub autosync: Autosync,
+    /// The current branch's name; empty until read.
+    #[serde(default)]
+    pub branch: String,
+    /// The current revision's number and signature.
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub signature: String,
+    /// Files changed in the working copy, at the last scan.
+    #[serde(default)]
+    pub changes: u64,
+    /// Local revisions the remote does not have.
+    #[serde(default)]
+    pub ahead: bool,
+    /// Remote revisions not synced here.
+    #[serde(default)]
+    pub behind: bool,
+    /// Whether the remote answered, and accepted our sign-in.
+    #[serde(default)]
+    pub online: bool,
+    #[serde(default)]
+    pub signed_in: bool,
+    /// The last failure, until the next success.
+    #[serde(default)]
+    pub error: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +216,7 @@ pub enum WorkspaceState {
     /// Not checked yet.
     Unknown,
     Idle,
+    /// Busy with a sync, submit or clone.
     Syncing,
     Error,
 }
@@ -164,11 +235,198 @@ pub struct WorkspaceParams {
     pub workspace: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SubmitParams {
+    pub workspace: String,
+    pub message: String,
+    /// Repository-relative paths to commit; other local changes stay local.
+    pub paths: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryParams {
+    pub workspace: String,
+    /// Revisions to read per branch, newest first. 0 means 50.
+    #[serde(default)]
+    pub limit: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RevisionParams {
+    pub workspace: String,
+    pub signature: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PathParams {
+    pub workspace: String,
+    /// Repository-relative, `/`-separated; empty for the root.
+    #[serde(default)]
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RemoteParams {
+    /// A remote, `lore://host:port`, or a repository URL on it.
+    pub remote: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkspaceAddParams {
+    /// An existing working copy.
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkspaceCloneParams {
+    /// The repository's URL, `lore://host:port/owner/name`.
+    pub url: String,
+    /// The directory to clone into; created if missing, and must be empty.
+    pub path: String,
+}
+
+/// A local change, from `changes`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    pub path: String,
+    pub action: ChangeAction,
+    /// The old path of a move or copy.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+    #[serde(default)]
+    pub staged: bool,
+    #[serde(default)]
+    pub conflict: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeAction {
+    Add,
+    Modify,
+    Delete,
+    Move,
+    Copy,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChangesResult {
+    pub changes: Vec<Change>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Branch {
+    pub id: String,
+    pub name: String,
+    /// The tip's signature; empty for a branch with no revisions.
+    pub head: String,
+    pub current: bool,
+    /// Known only on the remote.
+    #[serde(default)]
+    pub remote_only: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Revision {
+    pub signature: String,
+    pub number: u64,
+    /// First parent first.
+    pub parents: Vec<String>,
+    /// The id of the branch it was committed on.
+    pub branch: String,
+    pub message: String,
+    /// The creator's name, or their user id when the name is unknown.
+    pub author: String,
+    pub timestamp_ms: u64,
+}
+
+/// `history`: every branch, and their revisions in one list, newest first with every child
+/// before its parents, as the graph's lane layout needs.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryResult {
+    pub branches: Vec<Branch>,
+    pub revisions: Vec<Revision>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RevisionResult {
+    pub revision: Revision,
+    pub changes: Vec<Change>,
+}
+
+/// One entry of a directory listing: the working copy on disk, with local state and locks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub dir: bool,
+    pub size: u64,
+    /// The local change, if any. A deleted file is listed though it is not on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeAction>,
+    /// Who holds a lock on it: a name, or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lock: String,
+    /// Whether the lock is the signed-in user's.
+    #[serde(default)]
+    pub lock_mine: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FilesResult {
+    pub path: String,
+    /// Directories first, then by name.
+    pub entries: Vec<FileEntry>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileHistoryResult {
+    pub path: String,
+    pub revisions: Vec<Revision>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Repository {
+    pub id: String,
+    /// `owner/name`.
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepositoriesResult {
+    pub remote: String,
+    pub repositories: Vec<Repository>,
+}
+
+/// A sign-in's progress.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Login {
+    pub remote: String,
+    pub phase: LoginPhase,
+    /// Where to approve it, and the code to enter or confirm there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub code: String,
+    /// The signed-in user's name, once done; the failure, once failed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginPhase {
+    /// Waiting for the user to approve at `url`.
+    Waiting,
+    Done,
+    Failed,
+}
+
 /// Progress of one piece of work.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Activity {
     pub workspace: String,
-    /// What is being done, such as `sync`.
+    /// What is being done: `sync`, `submit` or `clone`.
     pub kind: String,
     pub phase: Phase,
     /// 0 to 1 while running, when known.
@@ -284,6 +542,16 @@ mod tests {
     fn enums_are_snake_case() {
         assert_eq!(serde_json::to_string(&Autosync::OnChange).unwrap(), r#""on_change""#);
         assert_eq!(serde_json::to_string(&WorkspaceState::Syncing).unwrap(), r#""syncing""#);
+    }
+
+    #[test]
+    fn workspaces_without_lore_fields_still_parse() {
+        let workspace: Workspace = serde_json::from_value(serde_json::json!({
+            "id": "w", "name": "n", "path": "/p", "remote": "", "state": "idle", "autosync": "off"
+        }))
+        .unwrap();
+        assert_eq!(workspace.branch, "");
+        assert!(!workspace.signed_in);
     }
 
     #[test]

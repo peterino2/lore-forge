@@ -1,0 +1,11 @@
+[package]
+name = "lore-sys-gen"
+description = "Regenerates lore-sys's bindings from liblore's lore.h"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bindgen = "0.72"

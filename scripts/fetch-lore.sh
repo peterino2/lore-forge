@@ -2,6 +2,10 @@
 # Fetches the pinned Lore release (`lore` and `loreserver`) into .lore/<version>/.
 #
 #   scripts/fetch-lore.sh             download if needed, print the directory holding the binaries
+#   scripts/fetch-lore.sh --liblore   the same for liblore (the library and lore.h), which the
+#                                     desktop client's service loads
+#   scripts/fetch-lore.sh --liblore-to FILE
+#                                     fetch liblore, then copy the library to FILE (for zig build)
 #   scripts/fetch-lore.sh --pin vX.Y.Z  re-pin lore.lock to another release (needs `gh`)
 #
 # The version and the SHA-256 of every archive are pinned in lore.lock, so a download that does
@@ -48,7 +52,7 @@ pin() {
     echo "# Re-run scripts/e2e-lore.sh after changing it."
     echo "version $version"
     gh release view "$version" --repo "$REPO" --json assets \
-      --jq '.assets[] | select(.name | test("^lore(server)?-v.*\\.tar\\.gz$")) | select(.name | test("-debug\\.") | not) | "sha256 \(.name) \(.digest | ltrimstr("sha256:"))"'
+      --jq '.assets[] | select(.name | test("^(lib)?lore(server)?-v.*\\.(tar\\.gz|zip)$")) | select(.name | test("-debug\\.") | not) | "sha256 \(.name) \(.digest | ltrimstr("sha256:"))"'
   } >"$LOCK.tmp"
   grep -q '^sha256 loreserver-' "$LOCK.tmp" || { rm -f "$LOCK.tmp"; die "$version has no loreserver archives"; }
   mv "$LOCK.tmp" "$LOCK"
@@ -96,8 +100,51 @@ fetch() {
   echo "$dir"
 }
 
+# The library's file name in the release archive for this machine.
+library_file() {
+  case "$(uname -s)" in
+    Darwin) echo liblore.dylib ;;
+    *) echo liblore.so ;;
+  esac
+}
+
+fetch_liblore() {
+  [ -f "$LOCK" ] || die "$LOCK is missing"
+  local version target dir file
+  version=$(awk '$1 == "version" { print $2 }' "$LOCK")
+  target=$(target)
+  dir="$ROOT/.lore/$version"
+  file=$(library_file)
+  if [ -f "$dir/$file" ] && [ -f "$dir/lore.h" ]; then
+    echo "$dir"
+    return
+  fi
+  local archive="liblore-$version-$target.tar.gz" expected actual
+  expected=$(awk -v a="$archive" '$1 == "sha256" && $2 == a { print $3 }' "$LOCK")
+  [ -n "$expected" ] || die "$LOCK pins no $archive; re-pin with --pin $version"
+  WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fetch-lore.XXXXXX")
+  trap 'rm -rf "$WORK_DIR"' EXIT
+  say "downloading $archive"
+  curl -fsSL --retry 3 -o "$WORK_DIR/$archive" "https://github.com/$REPO/releases/download/$version/$archive"
+  actual=$(sha256 "$WORK_DIR/$archive")
+  [ "$actual" = "$expected" ] || die "$archive has SHA-256 $actual, but lore.lock pins $expected"
+  mkdir -p "$WORK_DIR/lib"
+  tar -xzf "$WORK_DIR/$archive" -C "$WORK_DIR/lib"
+  [ -f "$WORK_DIR/lib/$file" ] && [ -f "$WORK_DIR/lib/lore.h" ] || die "$archive holds no $file and lore.h"
+  mkdir -p "$dir"
+  cp "$WORK_DIR/lib/$file" "$WORK_DIR/lib/lore.h" "$dir/"
+  say "liblore $version is in $dir"
+  echo "$dir"
+}
+
 case "${1:-}" in
+  --liblore) fetch_liblore ;;
+  --liblore-to)
+    [ -n "${2:-}" ] || die "usage: $0 --liblore-to FILE"
+    dir=$(fetch_liblore)
+    cp "$dir/$(library_file)" "$2"
+    ;;
   --pin) [ -n "${2:-}" ] || die "usage: $0 --pin vX.Y.Z"; pin "$2" ;;
   "") fetch ;;
-  *) die "usage: $0 [--pin vX.Y.Z]" ;;
+  *) die "usage: $0 [--liblore | --liblore-to FILE | --pin vX.Y.Z]" ;;
 esac

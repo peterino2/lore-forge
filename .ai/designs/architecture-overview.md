@@ -110,6 +110,7 @@ never needs Zig. See [desktop-client.md](desktop-client.md).
 | Deployment | `loreserver` as a separate process; lore-forge generates its auth config | Recommended; owner had no preference |
 | Lore binaries | The official release pinned with SHA-256 in `lore.lock`, fetched into `.lore/`; `scripts/start.sh` runs a whole deployment from `run/` | Owner, 2026-11-25 |
 | Desktop client | A per-user client service (Rust, liblore) with a C++ Dear ImGui tray GUI (pixel-art look) on vendored UHDK and a later Rust TUI as frontends, in `desktop/` | Owner, 2026-11-25; details in [desktop-client.md](desktop-client.md) |
+| Desktop SYNC and SUBMIT | SYNC pulls and keeps local edits; SUBMIT commits and pushes the files checked in CHANGES, all by default | Owner, 2026-11-25; details in [desktop-client.md](desktop-client.md) |
 | Audience | A self-hosted instance for one studio or community | Assumed; owner had no preference |
 | Per-repo tokens | Use Lore's per-repository token mode from the start | Recommended, not explicitly confirmed |
 | Identity in Lore history | A stable internal user ID, with names resolved through lore-forge | Owner, 2026-11-25 |
@@ -154,8 +155,9 @@ never needs Zig. See [desktop-client.md](desktop-client.md).
 5. **Game-development specifics.** Asset previews (textures, `.uasset` thumbnails), lock
    management.
 
-The desktop client has its own milestones, in [desktop-client.md](desktop-client.md). Milestone
-1, the GUI and tray shell over a stub service, is done.
+The desktop client has its own milestones, in [desktop-client.md](desktop-client.md).
+Milestones 1 (the GUI and tray shell) and 2 (liblore in the service: real workspaces, sign-in
+through the forge, clone, submit and sync) are done on macOS.
 
 ## Things to keep in mind
 

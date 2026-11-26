@@ -1,59 +1,70 @@
-// The repository explorer: a files tab, the revision graph and a branch tree, over the sample
-// repository until the service can report real ones.
+// The repository explorer: files, the revision graph, a branch tree and local changes, for
+// the workspace selected in the sidebar. It draws what model::Repo holds and asks its host
+// for anything missing; the host fetches it from the service.
 #pragma once
-#include "sample_repo.hpp"
+#include "model.hpp"
 
 #include <set>
 #include <string>
 #include <vector>
 
-// What the explorer shows about the workspace selected in the sidebar.
-struct WorkspaceView {
-    std::string name;
-    bool syncing = false;
-    float progress = -1;
-    std::string message;
-    bool can_sync = false;
+// What the explorer asks of the app. Load* calls mark the item loading before they return.
+class ExplorerHost {
+  public:
+    virtual ~ExplorerHost() = default;
+    virtual void LoadHistory() = 0;
+    virtual void LoadDir(const std::string &dir) = 0;
+    virtual void LoadRevision(const std::string &signature) = 0;
+    virtual void LoadFileHistory(const std::string &path) = 0;
+    virtual void LoadChanges() = 0;
+    virtual void Refresh() = 0;
+    virtual void Sync() = 0;
+    virtual void Submit(const std::string &message, const std::vector<std::string> &paths) = 0;
+    virtual void SignIn() = 0;
 };
 
 class Explorer {
   public:
-    Explorer();
-
-    // "files", "graph" or "tree".
+    // "files", "graph", "tree" or "changes".
     void SetTab(const std::string &name);
-    // The sidebar's branch list.
-    void DrawBranches();
-    // The main area. Returns true when the user asked to sync the workspace.
-    bool Draw(const WorkspaceView &workspace);
+    // The sidebar's branch list for `repo`.
+    void DrawBranches(const model::Repo &repo);
+    // The main area. `connected` is whether the service is there to ask.
+    void Draw(const model::Workspace &workspace, model::Repo &repo, ExplorerHost &host, bool connected);
+    // After a submit finishes, so the message box starts empty.
+    void ClearMessage() { message_[0] = 0; }
 
   private:
-    enum class Tab { Files, Graph, Tree };
+    enum class Tab { Files, Graph, Tree, Changes };
 
     // One row of the revision graph: which lanes carry lines in and out, where the node sits.
     struct GraphRow {
         std::vector<std::string> before, after; // the revision each lane waits for
         int node = 0;
-        std::vector<int> incoming; // lanes that end in this node
+        std::vector<int> incoming;                 // lanes that end in this node
         std::vector<std::pair<int, bool>> parents; // lane of each parent; true for the first
     };
 
-    void DrawFiles();
-    void DrawBreadcrumbs();
-    void DrawDirTree(const sample::Entry &dir, int depth);
-    void DrawFileList();
-    void DrawFileDetails();
-    void DrawGraph();
-    void DrawRevisionDetails();
-    void DrawTree();
-    void DrawRevisionLine(const sample::Revision &rev, float x, float y, float right);
-    void DrawChangeRow(const sample::Change &change, float indent);
+    void Layout(const model::Repo &repo);
+    void DrawBar(const model::Workspace &ws, const model::Repo &repo, ExplorerHost &host, bool connected);
+    void DrawFiles(model::Repo &repo, ExplorerHost &host);
+    void DrawBreadcrumbs(const model::Workspace &ws);
+    void DrawDirTree(model::Repo &repo, ExplorerHost &host, const std::string &dir, const std::string &name, int depth);
+    void DrawFileList(model::Repo &repo, ExplorerHost &host);
+    void DrawFileDetails(const model::Workspace &ws, model::Repo &repo, ExplorerHost &host);
+    void DrawGraph(model::Repo &repo, ExplorerHost &host);
+    void DrawRevisionDetails(model::Repo &repo, ExplorerHost &host);
+    void DrawTree(model::Repo &repo, ExplorerHost &host);
+    void DrawChanges(const model::Workspace &ws, model::Repo &repo, ExplorerHost &host, bool connected);
+    void DrawRevisionLine(const model::Repo &repo, const model::Revision &rev, float x, float y, float right);
+    void DrawChangeRow(const model::Change &change, float indent);
     void GoToFile(const std::string &path);
-    void SelectRevision(const std::string &id);
-    ImU32 BranchColour(const std::string &branch) const;
+    void SelectRevision(const std::string &signature);
+    ImU32 BranchColour(const model::Repo &repo, const std::string &branch_id) const;
 
-    const sample::Repository &repo_;
+    std::string workspace_; // the workspace the state below belongs to
     std::vector<GraphRow> graph_;
+    size_t graph_key_ = 0; // which revision list graph_ was laid out for
     int lanes_ = 1;
 
     Tab tab_ = Tab::Files;
@@ -62,4 +73,5 @@ class Explorer {
     std::string selected_rev_;
     bool scroll_to_rev_ = false;
     std::set<std::string> open_dirs_, open_branches_, open_revisions_;
+    char message_[2048] = {};
 };

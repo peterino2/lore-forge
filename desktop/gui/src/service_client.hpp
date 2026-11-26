@@ -21,7 +21,7 @@
 
 class ServiceClient {
   public:
-    static constexpr int kProtocolVersion = 1;
+    static constexpr int kProtocolVersion = 2;
 
     enum class State { Connecting, StartingService, Connected, Unavailable };
 

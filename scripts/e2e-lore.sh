@@ -17,11 +17,17 @@
 # LORE_PORT+2, so the test can run beside a deployment started by scripts/start.sh; FORGE_PORT
 # does the same for lore-forge.
 #
+# Then it runs the desktop client's forge-service, linked to the pinned liblore, through
+# scripts/desktop-e2e.py: sign-in, clone, the explorer's reads, submit and sync. NO_DESKTOP=1
+# skips that.
+#
 # HOLD=1 keeps both servers running after the browser checks, for a look at the pages.
 #
-# SMOKE=1 stops after one user's login, create and push. On macOS the lore CLI keeps its token
-# store key in the keychain and every lore process asks for it, so a smoke run is the place to
-# answer "Always Allow" once.
+# SMOKE=1 stops after one user's login, create and push.
+#
+# Every login goes to a token store of its own (LORE_AUTH_PATH) whose key is kept in a file
+# beside it (LORE_AUTH_STORE=fallback), so no run touches the user's own logins or asks the
+# macOS keychain for anything.
 
 set -euo pipefail
 
@@ -35,6 +41,7 @@ LORE_PORT="${LORE_PORT:-41337}"
 LORE_REMOTE="lore://localhost:$LORE_PORT"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lore-forge-e2e.XXXXXX")"
 PIDS=()
+export LORE_AUTH_STORE=fallback
 
 cleanup() {
   local status=$?
@@ -326,8 +333,32 @@ for path in /alice/demo /alice/demo/graph "$SECOND"; do
   [ "$status" = 404 ] || fail "bob got $status for $path"
 done
 
+if [ -z "${NO_DESKTOP:-}" ]; then
+  step "desktop: forge-service signs in, clones, submits and syncs through liblore"
+  cargo build --quiet --manifest-path "$ROOT/desktop/Cargo.toml" -p forge-service
+  LIBLORE_DIR="$("$ROOT/scripts/fetch-lore.sh" --liblore)"
+  case "$(uname -s)" in Darwin) LIBLORE_FILE=liblore.dylib ;; *) LIBLORE_FILE=liblore.so ;; esac
+  mkdir -p "$WORK/desktop"
+  (
+    export LORE_FORGE_DESKTOP_DIR="$WORK/desktop"
+    export LORE_FORGE_LIBLORE="$LIBLORE_DIR/$LIBLORE_FILE"
+    export LORE_AUTH_PATH="$WORK/auth-desktop"
+    exec "$ROOT/desktop/target/debug/forge-service"
+  ) >"$WORK/desktop/stdout.log" 2>&1 &
+  DESKTOP_PID=$!
+  PIDS+=("$DESKTOP_PID")
+  for _ in $(seq 1 100); do
+    [ -S "$WORK/desktop/service.sock" ] && break
+    kill -0 "$DESKTOP_PID" 2>/dev/null || { cat "$WORK/desktop/stdout.log" >&2; fail "forge-service exited"; }
+    sleep 0.2
+  done
+  python3 -I "$ROOT/scripts/desktop-e2e.py" "$WORK/desktop/service.sock" "$FORGE" "$JAR" "$LORE_REMOTE" "$WORK" \
+    || { tail -20 "$WORK/desktop/service.log" >&2; fail "the desktop service checks failed"; }
+  wait "$DESKTOP_PID" || fail "forge-service did not stop cleanly"
+fi
+
 if [ -n "${HOLD:-}" ]; then
-  echo "holding both servers for a look: $FORGE (alice / alice password); Ctrl-C ends"
+  echo "holding both servers for a look: $FORGE (alice / alice password), state in $WORK; Ctrl-C ends"
   wait "$LORE_PID"
 fi
 
