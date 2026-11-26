@@ -18,8 +18,8 @@
 # does the same for lore-forge.
 #
 # Then it runs the desktop client's forge-service, linked to the pinned liblore, through
-# scripts/desktop-e2e.py: sign-in, clone, the explorer's reads, submit and sync. NO_DESKTOP=1
-# skips that.
+# scripts/desktop-e2e.py: sign-in, clone, the explorer's reads, submit and sync, then locks,
+# lock-on-edit and autosync against bob in his own working copy. NO_DESKTOP=1 skips that.
 #
 # HOLD=1 keeps both servers running after the browser checks, for a look at the pages.
 #
@@ -343,6 +343,7 @@ if [ -z "${NO_DESKTOP:-}" ]; then
     export LORE_FORGE_DESKTOP_DIR="$WORK/desktop"
     export LORE_FORGE_LIBLORE="$LIBLORE_DIR/$LIBLORE_FILE"
     export LORE_AUTH_PATH="$WORK/auth-desktop"
+    export RUST_LOG="${RUST_LOG:-info,forge_service=debug}"
     exec "$ROOT/desktop/target/debug/forge-service"
   ) >"$WORK/desktop/stdout.log" 2>&1 &
   DESKTOP_PID=$!
@@ -352,8 +353,12 @@ if [ -z "${NO_DESKTOP:-}" ]; then
     kill -0 "$DESKTOP_PID" 2>/dev/null || { cat "$WORK/desktop/stdout.log" >&2; fail "forge-service exited"; }
     sleep 0.2
   done
+  # bob writes to alice/demo from his own working copy, for the lock checks.
+  alice_post /alice/demo/access kind=user name=bob preset=writer >/dev/null
+  (cd "$WORK" && LORE_AUTH_PATH="$WORK/auth-bob" "$LORE" clone "$LORE_REMOTE/alice/demo" bob-demo) >/dev/null
   python3 -I "$ROOT/scripts/desktop-e2e.py" "$WORK/desktop/service.sock" "$FORGE" "$JAR" "$LORE_REMOTE" "$WORK" \
-    || { tail -20 "$WORK/desktop/service.log" >&2; fail "the desktop service checks failed"; }
+    "$LORE" "$WORK/bob-demo" \
+    || { tail -20 "$WORK/desktop/stdout.log" >&2; fail "the desktop service checks failed"; }
   wait "$DESKTOP_PID" || fail "forge-service did not stop cleanly"
 fi
 

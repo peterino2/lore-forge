@@ -6,6 +6,7 @@
 //! answers at once and reports through `activity` and `login` events.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,6 +23,11 @@ use forge_protocol::HelloParams;
 use forge_protocol::HelloResult;
 use forge_protocol::HistoryParams;
 use forge_protocol::HistoryResult;
+use forge_protocol::LocksChanged;
+use forge_protocol::Notice;
+use forge_protocol::PathsParams;
+use forge_protocol::UnlockParams;
+use forge_protocol::WorkspaceSettingsParams;
 use forge_protocol::Liblore;
 use forge_protocol::Login;
 use forge_protocol::LoginPhase;
@@ -66,6 +72,11 @@ use crate::config::Config;
 use crate::config::WorkspaceConfig;
 use crate::lore;
 
+mod locks;
+mod watch;
+
+use watch::Watches;
+
 /// The longest message accepted from a frontend.
 const MAX_LINE: u64 = 1 << 20;
 /// How many branches `history` reads, and revisions per branch by default.
@@ -81,6 +92,38 @@ struct Entry {
     changes: Vec<Change>,
     /// A sync, submit or clone is running.
     busy: bool,
+    /// Extensions that count as binary, or never do, for lock-on-edit.
+    binary: Vec<String>,
+    text: Vec<String>,
+    /// The current branch's locks by path: holder id and when taken. `None` until read.
+    locks: Option<HashMap<String, (String, u64)>>,
+    /// The repository's id, which notification subscriptions are shared by.
+    repository: String,
+    /// The current branch's id, for matching push notifications, and the remote head the
+    /// last one announced: a status scan does not learn of pushes by itself.
+    branch_id: String,
+    pushed_head: Option<String>,
+    /// Changed paths the last lock check saw, and those already warned about.
+    seen: HashSet<String>,
+    warned: HashSet<String>,
+}
+
+impl Entry {
+    fn new(config: &WorkspaceConfig) -> Entry {
+        Entry {
+            workspace: workspace_from(config),
+            changes: Vec::new(),
+            busy: false,
+            binary: config.binary.clone(),
+            text: config.text.clone(),
+            locks: None,
+            repository: String::new(),
+            branch_id: String::new(),
+            pushed_head: None,
+            seen: HashSet::new(),
+            warned: HashSet::new(),
+        }
+    }
 }
 
 pub struct Service {
@@ -91,9 +134,13 @@ pub struct Service {
     accounts: Mutex<Vec<Account>>,
     /// User ids to names, as the remotes' user services resolved them.
     names: Mutex<HashMap<String, String>>,
+    /// Usernames from sign-ins: an account's label until a working copy can resolve its name.
+    signed_in_as: Mutex<HashMap<String, String>>,
     /// Notifications, already serialized, for every client past `hello`.
     events: broadcast::Sender<String>,
     shutdown: Notify,
+    /// File watchers, notification subscriptions and autosync timers, by workspace.
+    watches: Watches,
 }
 
 /// A workspace's id: stable for its path.
@@ -109,6 +156,9 @@ fn workspace_from(config: &WorkspaceConfig) -> Workspace {
         remote: config.remote.clone(),
         state: WorkspaceState::Unknown,
         autosync: config.autosync,
+        interval_s: config.interval_s.max(10),
+        lock_on_edit: config.lock_on_edit,
+        warning: String::new(),
         branch: String::new(),
         revision: 0,
         signature: String::new(),
@@ -133,9 +183,8 @@ impl Service {
     pub fn new(config: Config, config_file: PathBuf, lore: Result<Arc<Lore>, String>) -> Arc<Service> {
         let mut workspaces: Vec<Entry> = Vec::new();
         for workspace in &config.workspaces {
-            let workspace = workspace_from(workspace);
-            if !workspaces.iter().any(|entry| entry.workspace.id == workspace.id) {
-                workspaces.push(Entry { workspace, changes: Vec::new(), busy: false });
+            if !workspaces.iter().any(|entry| entry.workspace.id == workspace_id(&workspace.path)) {
+                workspaces.push(Entry::new(workspace));
             }
         }
         Arc::new(Service {
@@ -145,8 +194,10 @@ impl Service {
             workspaces: Mutex::new(workspaces),
             accounts: Mutex::new(Vec::new()),
             names: Mutex::new(HashMap::new()),
+            signed_in_as: Mutex::new(HashMap::new()),
             events: broadcast::channel(256).0,
             shutdown: Notify::new(),
+            watches: Watches::default(),
         })
     }
 
@@ -161,6 +212,7 @@ impl Service {
             service.refresh_accounts().await;
             for id in service.ids() {
                 service.refresh(&id).await;
+                service.watch(&id);
             }
         });
     }
@@ -212,6 +264,17 @@ impl Service {
         );
     }
 
+    /// Tells frontends something the user should see now.
+    fn notice(&self, workspace: &str, message: impl Into<String>) {
+        let message = message.into();
+        tracing::info!(workspace, "{message}");
+        self.notify(events::NOTICE, Notice { workspace: workspace.into(), message });
+    }
+
+    fn locks_changed(&self, workspace: &str) {
+        self.notify(events::LOCKS, LocksChanged { workspace: workspace.into() });
+    }
+
     fn save_config(&self) -> Result<(), Failure> {
         let config = Config {
             workspaces: self
@@ -224,6 +287,10 @@ impl Service {
                     path: entry.workspace.path.clone(),
                     remote: entry.workspace.remote.clone(),
                     autosync: entry.workspace.autosync,
+                    interval_s: entry.workspace.interval_s,
+                    lock_on_edit: entry.workspace.lock_on_edit,
+                    binary: entry.binary.clone(),
+                    text: entry.text.clone(),
                 })
                 .collect(),
         };
@@ -290,18 +357,27 @@ impl Service {
             })
             .await;
         let save = matches!(&read, Ok((_, remote)) if !remote.is_empty());
+        let me = self.me();
+        let names = self.names.lock().unwrap().clone();
         self.update(id, |entry| {
             let workspace = &mut entry.workspace;
             match read {
                 Ok((position, remote)) => {
                     let status = position.status;
                     entry.changes = lore::changes(&position.files);
+                    locks::annotate(&mut entry.changes, entry.locks.as_ref(), &me, &names);
+                    // A push announced for another branch, or one we have reached, is done with.
+                    if entry.branch_id != status.branch || entry.pushed_head == status.revision {
+                        entry.pushed_head = None;
+                    }
+                    entry.branch_id = status.branch;
+                    entry.repository = status.repository;
                     workspace.branch = status.branch_name;
                     workspace.revision = status.number;
                     workspace.signature = status.revision.unwrap_or_default();
                     workspace.changes = entry.changes.len() as u64;
                     workspace.ahead = status.local_ahead;
-                    workspace.behind = status.remote_ahead;
+                    workspace.behind = status.remote_ahead || entry.pushed_head.is_some();
                     workspace.online = status.remote_available;
                     workspace.signed_in = status.remote_authorized;
                     if !remote.is_empty() {
@@ -349,8 +425,13 @@ impl Service {
                 Some(path) => self.names_for(&path, unnamed).await,
                 None => self.names.lock().unwrap().clone(),
             };
+            let usernames = self.signed_in_as.lock().unwrap().clone();
             for account in &mut accounts {
-                account.name = names.get(&account.user_id).cloned().unwrap_or_default();
+                account.name = names
+                    .get(&account.user_id)
+                    .or_else(|| usernames.get(&account.user_id))
+                    .cloned()
+                    .unwrap_or_default();
             }
             *self.accounts.lock().unwrap() = accounts;
         }
@@ -432,8 +513,13 @@ impl Service {
                 if !params.paths.is_empty() && params.message.trim().is_empty() {
                     return Err((codes::INVALID_PARAMS, "a submit needs a message".into()));
                 }
+                // Lore does not enforce locks on push, so the service does.
+                let held = self.held_by_others(&params.workspace, &params.paths).await?;
+                if !held.is_empty() {
+                    return Err((codes::LOCKED, locks::describe_held(&held)));
+                }
                 let workspace = self.claim(&params.workspace)?;
-                tokio::spawn(Arc::clone(&self).submit(workspace, params.message, params.paths));
+                tokio::spawn(Arc::clone(&self).submit(workspace, params.message, params.paths, params.keep_locks));
                 Ok(json!({}))
             }
             methods::CHANGES => {
@@ -516,9 +602,50 @@ impl Service {
                     workspaces.remove(index);
                     workspaces.iter().map(|entry| entry.workspace.clone()).collect::<Vec<_>>()
                 };
+                self.unwatch(&params.workspace).await;
                 self.save_config()?;
                 self.notify(events::WORKSPACES, list);
                 Ok(json!({}))
+            }
+            methods::LOCKS => {
+                let params: WorkspaceParams = params(&request)?;
+                Ok(json!(self.locks(&params.workspace).await?))
+            }
+            methods::LOCK => {
+                let params: PathsParams = params(&request)?;
+                Ok(json!(self.lock(&params.workspace, params.paths).await?))
+            }
+            methods::UNLOCK => {
+                let params: UnlockParams = params(&request)?;
+                Ok(json!(self.unlock(&params.workspace, params.paths, params.force).await?))
+            }
+            methods::WORKSPACE_SETTINGS => {
+                let params: WorkspaceSettingsParams = params(&request)?;
+                self.workspace(&params.workspace)?;
+                self.update(&params.workspace, |entry| {
+                    if let Some(autosync) = params.autosync {
+                        entry.workspace.autosync = autosync;
+                    }
+                    if let Some(interval) = params.interval_s {
+                        entry.workspace.interval_s = interval.max(10);
+                    }
+                    if let Some(lock_on_edit) = params.lock_on_edit {
+                        entry.workspace.lock_on_edit = lock_on_edit;
+                    }
+                    if entry.workspace.autosync == forge_protocol::Autosync::Off {
+                        entry.workspace.warning.clear();
+                    }
+                });
+                self.save_config()?;
+                self.rewatch(&params.workspace);
+                if params.lock_on_edit == Some(true) {
+                    // Files already edited count as first edits now.
+                    self.update(&params.workspace, |entry| entry.seen.clear());
+                    let service = Arc::clone(&self);
+                    let id = params.workspace.clone();
+                    tokio::spawn(async move { service.after_scan(&id).await });
+                }
+                Ok(json!(self.workspace(&params.workspace)?))
             }
             methods::SHUTDOWN => {
                 tracing::info!("shutdown requested");
@@ -529,7 +656,9 @@ impl Service {
         }
     }
 
-    async fn sync(self: Arc<Self>, workspace: Workspace) {
+    /// Pulls remote changes, keeping local edits. True when Lore refused because local edits
+    /// overlap them.
+    async fn sync(self: Arc<Self>, workspace: Workspace) -> bool {
         let id = workspace.id.clone();
         self.activity(&id, "sync", Phase::Started, Some(0.0), "syncing");
         let service = Arc::clone(&self);
@@ -548,10 +677,18 @@ impl Service {
                     _ => {}
                 });
                 let _ = lore.repository_flush(&globals);
-                synced.map_err(|error| lore_failure("sync", error))?;
-                Ok(outcome)
+                match synced {
+                    Ok(()) => Ok(Ok(outcome)),
+                    Err(error) if lore::is_overlap(&error) => Ok(Err(lore::describe("sync", &error))),
+                    Err(error) => Err(lore_failure("sync", error)),
+                }
             })
             .await;
+        let (result, overlap) = match result {
+            Ok(Ok(outcome)) => (Ok(outcome), false),
+            Ok(Err(message)) => (Err((codes::LORE_ERROR, message)), true),
+            Err(failure) => (Err(failure), false),
+        };
         match result {
             Ok(outcome) => {
                 let message = match outcome {
@@ -561,6 +698,7 @@ impl Service {
                     _ => "up to date".to_owned(),
                 };
                 self.release(&id, None);
+                self.clear_warning(&id);
                 self.refresh(&id).await;
                 self.activity(&id, "sync", Phase::Finished, Some(1.0), message);
             }
@@ -570,9 +708,12 @@ impl Service {
                 self.activity(&id, "sync", Phase::Failed, None, message);
             }
         }
+        overlap
     }
 
-    async fn submit(self: Arc<Self>, workspace: Workspace, message: String, paths: Vec<String>) {
+    async fn submit(self: Arc<Self>, workspace: Workspace, message: String, paths: Vec<String>, keep_locks: bool) {
+        // The submitted files whose locks are ours, to release once pushed.
+        let mine: Vec<String> = if keep_locks { Vec::new() } else { self.held_by_me(&workspace.id, &paths) };
         let id = workspace.id.clone();
         self.activity(&id, "submit", Phase::Started, Some(0.0), if paths.is_empty() { "pushing" } else { "staging" });
         let service = Arc::clone(&self);
@@ -622,8 +763,17 @@ impl Service {
         match result {
             Ok(committed) => {
                 self.release(&id, None);
+                let mut message = committed.map(|n| format!("submitted revision {n}")).unwrap_or_else(|| "pushed".into());
+                if !mine.is_empty() {
+                    match self.unlock(&id, mine, false).await {
+                        Ok(released) if !released.released.is_empty() => {
+                            message.push_str(&format!("; released {}", lore::list_paths(&released.released)));
+                        }
+                        Ok(_) => {}
+                        Err((_, error)) => self.notice(&id, format!("submitted, but the locks stay: {error}")),
+                    }
+                }
                 self.refresh(&id).await;
-                let message = committed.map(|n| format!("submitted revision {n}")).unwrap_or_else(|| "pushed".into());
                 self.activity(&id, "submit", Phase::Finished, Some(1.0), message);
             }
             Err((_, message)) => {
@@ -669,7 +819,15 @@ impl Service {
                 lore.revision_info(&lore::globals(&path), &signature, true, true, |event| match event {
                     Event::Delta { path, action, modified, file, from } => {
                         if let (true, Some(action)) = (file, lore::change_action(action, modified)) {
-                            changes.push(Change { path, action, from, staged: false, conflict: false });
+                            changes.push(Change {
+                                path,
+                                action,
+                                from,
+                                staged: false,
+                                conflict: false,
+                                lock: String::new(),
+                                lock_mine: false,
+                            });
                         }
                     }
                     other => collector.push(other),
@@ -704,29 +862,12 @@ impl Service {
             .map(|entry| entry.changes.clone())
             .unwrap_or_default();
         // Locks need the remote; a listing without them is still useful.
-        let path = workspace.path.clone();
-        let branch = workspace.branch.clone();
-        let locks = self
-            .blocking(move |lore| {
-                let mut locks = Vec::new();
-                lore.lock_file_query(&lore::globals(&path), &branch, |event| {
-                    if let Event::Lock { path, owner, .. } = event {
-                        locks.push((path, owner));
-                    }
-                })
-                .map_err(|error| lore_failure("locks", error))?;
-                Ok(locks)
-            })
-            .await
-            .unwrap_or_default();
-        let me: Vec<String> = self.accounts.lock().unwrap().iter().map(|account| account.user_id.clone()).collect();
-        let names = self.names_for(&workspace.path, locks.iter().map(|(_, owner)| owner.clone()).collect()).await;
-        let locks: HashMap<String, (String, bool)> = locks
+        let held = self.read_locks(id).await.unwrap_or_default();
+        let me = self.me();
+        let names = self.names.lock().unwrap().clone();
+        let locks: HashMap<String, (String, bool)> = held
             .into_iter()
-            .map(|(path, owner)| {
-                let name = names.get(&owner).cloned().unwrap_or_else(|| owner.clone());
-                (path.trim_start_matches('/').to_owned(), (name, me.contains(&owner)))
-            })
+            .map(|(path, (owner, _))| (path, (names.get(&owner).cloned().unwrap_or_else(|| owner.clone()), me.contains(&owner))))
             .collect();
         let root = PathBuf::from(&workspace.path);
         let listing_dir = dir.clone();
@@ -775,9 +916,12 @@ impl Service {
         let login = |phase, message: String| Login { remote: remote.clone(), phase, url: String::new(), code: String::new(), message };
         match result {
             Ok(user) => {
+                // The sign-in reports the username; names elsewhere come from the remote's user
+                // directory, which liblore gives as display names, so the username only labels
+                // the account until a working copy can resolve it.
                 let name = match user {
                     Some((id, name)) => {
-                        self.names.lock().unwrap().insert(id, name.clone());
+                        self.signed_in_as.lock().unwrap().insert(id, name.clone());
                         name
                     }
                     None => String::new(),
@@ -798,7 +942,7 @@ impl Service {
         }
     }
 
-    async fn workspace_add(&self, path: String) -> Result<Workspace, Failure> {
+    async fn workspace_add(self: &Arc<Self>, path: String) -> Result<Workspace, Failure> {
         let path = canonical(&path)?;
         let lore = self.lore()?;
         let check = path.clone();
@@ -808,6 +952,7 @@ impl Service {
             .map_err(|_| (codes::INVALID_PARAMS, format!("{path} is not a Lore working copy")))?;
         let id = self.insert(&path, String::new())?;
         self.refresh(&id).await;
+        self.watch(&id);
         self.workspace(&id)
     }
 
@@ -858,6 +1003,7 @@ impl Service {
             Ok(()) => {
                 self.release(&id, None);
                 self.refresh(&id).await;
+                self.watch(&id);
                 self.activity(&id, "clone", Phase::Finished, Some(1.0), "cloned");
             }
             Err((_, message)) => {
@@ -881,8 +1027,7 @@ impl Service {
             if workspaces.iter().any(|entry| entry.workspace.id == id) {
                 return Err((codes::INVALID_PARAMS, format!("{path} is already a workspace")));
             }
-            let config = WorkspaceConfig { name, path: path.to_owned(), remote, autosync: Default::default() };
-            workspaces.push(Entry { workspace: workspace_from(&config), changes: Vec::new(), busy: false });
+            workspaces.push(Entry::new(&WorkspaceConfig::new(name, path.to_owned(), remote)));
         }
         self.save_config()?;
         self.notify(events::WORKSPACES, self.workspaces());
@@ -1083,12 +1228,7 @@ mod tests {
     /// A service without liblore, over a configuration file in `dir`.
     fn service(dir: &Path) -> Arc<Service> {
         let config = Config {
-            workspaces: vec![WorkspaceConfig {
-                name: "game".into(),
-                path: "/w/game".into(),
-                remote: "lore://h/me/game".into(),
-                autosync: Default::default(),
-            }],
+            workspaces: vec![WorkspaceConfig::new("game".into(), "/w/game".into(), "lore://h/me/game".into())],
         };
         Service::new(config, dir.join("desktop.toml"), Err("not in tests".into()))
     }

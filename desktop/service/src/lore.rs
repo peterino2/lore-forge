@@ -79,6 +79,8 @@ pub fn changes(files: &[StatusFile]) -> Vec<Change> {
                 from: file.from.clone(),
                 staged: file.staged,
                 conflict: file.conflict_unresolved,
+                lock: String::new(),
+                lock_mine: false,
             })
         })
         .collect();
@@ -273,7 +275,87 @@ pub fn describe(operation: &str, error: &lore_sys::Error) -> String {
         // "Local modifications prevent synchronization".
         44 => format!("{operation}: local edits to files changed on the remote; submit or revert them first"),
         40 => format!("{operation}: nothing to commit"),
+        // "Node not found": locking a path that is not in the working copy.
+        83 => format!("{operation}: no such file"),
+        _ if error.message.contains("resource already locked") => format!("{operation}: someone else holds the lock"),
+        _ if error.message.contains("locked by somebody else") => {
+            format!("{operation}: someone else holds the lock, and only a repository admin may release it")
+        }
         _ => format!("{operation}: {error}"),
+    }
+}
+
+/// Whether Lore refused a sync because local edits overlap remote changes.
+pub fn is_overlap(error: &lore_sys::Error) -> bool {
+    error.code == 44
+}
+
+/// Whether the file at `path` in `root` counts as binary for locking: by its extension when
+/// `binary` or `text` lists it, else by a NUL byte in its first 8 KB, as git decides.
+pub fn is_binary(root: &Path, path: &str, binary: &[String], text: &[String]) -> bool {
+    let extension = Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let listed = |list: &[String]| list.iter().any(|item| item.trim_start_matches('.').eq_ignore_ascii_case(&extension));
+    if !extension.is_empty() && listed(text) {
+        return false;
+    }
+    if !extension.is_empty() && listed(binary) {
+        return true;
+    }
+    let Ok(mut file) = std::fs::File::open(root.join(path)) else { return false };
+    let mut head = [0u8; 8192];
+    let mut filled = 0;
+    while filled < head.len() {
+        match std::io::Read::read(&mut file, &mut head[filled..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => filled += n,
+        }
+    }
+    head[..filled].contains(&0)
+}
+
+/// Files changed on the remote branch since `signature` that are also changed locally.
+/// `head` is the remote branch's newest revision when known (from a push notification);
+/// otherwise the branch list says.
+pub fn overlap(
+    lore: &Lore,
+    path: &str,
+    branch: &str,
+    signature: &str,
+    head: Option<String>,
+    local: &[String],
+) -> Result<Vec<String>, lore_sys::Error> {
+    let globals = globals(path);
+    let mut head = head;
+    if head.is_none() {
+        lore.branch_list(&globals, |event| {
+            if let Event::Branch { name, latest, remote: true, .. } = event {
+                if name == branch {
+                    head = latest;
+                }
+            }
+        })?;
+    }
+    let Some(head) = head.filter(|head| head != signature) else { return Ok(Vec::new()) };
+    let mut remote = Vec::new();
+    lore.revision_diff(&globals, signature, &head, |event| {
+        if let Event::DiffFile { path, file: true, .. } = event {
+            remote.push(path.trim_start_matches('/').to_owned());
+        }
+    })?;
+    let mut both: Vec<String> = local.iter().filter(|path| remote.contains(path)).cloned().collect();
+    both.sort();
+    both.dedup();
+    Ok(both)
+}
+
+/// "a.png", "a.png and b.png", "a.png, b.png and 3 more".
+pub fn list_paths(paths: &[String]) -> String {
+    match paths {
+        [] => String::new(),
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [one, two, three] => format!("{one}, {two} and {three}"),
+        [one, two, rest @ ..] => format!("{one}, {two} and {} more", rest.len()),
     }
 }
 
@@ -373,6 +455,8 @@ mod tests {
             from: String::new(),
             staged: false,
             conflict: false,
+            lock: String::new(),
+            lock_mine: false,
         };
         let changes = vec![change("a.txt", ChangeAction::Modify), change("gone.txt", ChangeAction::Delete), change("src/b.rs", ChangeAction::Add)];
         let locks = HashMap::from([("a.txt".to_owned(), ("bob".to_owned(), false))]);
@@ -393,5 +477,31 @@ mod tests {
         let sub = list_directory(root, "src", &changes, &locks).unwrap();
         assert_eq!(sub[0].path, "src/b.rs");
         assert_eq!(sub[0].change, Some(ChangeAction::Add));
+    }
+
+    #[test]
+    fn binary_files_by_content_and_by_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("a.png"), [0x89, b'P', b'N', b'G', 0, 0, 0, 13]).unwrap();
+        std::fs::write(root.join("notes.txt"), "plain text").unwrap();
+        std::fs::write(root.join("mesh.fbx"), "; ASCII FBX").unwrap();
+        std::fs::write(root.join("icon.svg"), [b'<', 0, b'>']).unwrap();
+        let none: &[String] = &[];
+        assert!(is_binary(root, "a.png", none, none));
+        assert!(!is_binary(root, "notes.txt", none, none));
+        assert!(!is_binary(root, "mesh.fbx", none, none));
+        assert!(is_binary(root, "mesh.fbx", &[".FBX".into()], none));
+        assert!(!is_binary(root, "icon.svg", none, &["svg".into()]));
+        assert!(!is_binary(root, "missing.bin", none, none));
+    }
+
+    #[test]
+    fn path_lists_stay_short() {
+        let paths: Vec<String> = ["a", "b", "c", "d"].iter().map(|p| p.to_string()).collect();
+        assert_eq!(list_paths(&paths[..1]), "a");
+        assert_eq!(list_paths(&paths[..2]), "a and b");
+        assert_eq!(list_paths(&paths[..3]), "a, b and c");
+        assert_eq!(list_paths(&paths), "a, b and 2 more");
     }
 }

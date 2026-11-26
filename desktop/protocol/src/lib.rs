@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 /// The protocol version this build speaks.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Overrides the directory holding the socket, configuration and log, for tests and for
 /// running more than one service.
@@ -42,6 +42,14 @@ pub mod methods {
     pub const WORKSPACE_CLONE: &str = "workspace_clone";
     pub const WORKSPACE_REMOVE: &str = "workspace_remove";
     pub const SHUTDOWN: &str = "shutdown";
+    /// `{workspace}` -> [`LocksResult`](crate::LocksResult): the current branch's locks.
+    pub const LOCKS: &str = "locks";
+    /// [`PathsParams`](crate::PathsParams) -> [`LockResult`](crate::LockResult).
+    pub const LOCK: &str = "lock";
+    /// [`UnlockParams`](crate::UnlockParams) -> [`UnlockResult`](crate::UnlockResult).
+    pub const UNLOCK: &str = "unlock";
+    /// [`WorkspaceSettingsParams`](crate::WorkspaceSettingsParams) -> the workspace.
+    pub const WORKSPACE_SETTINGS: &str = "workspace_settings";
 }
 
 pub mod events {
@@ -51,6 +59,10 @@ pub mod events {
     pub const WORKSPACES: &str = "workspaces";
     /// A sign-in moved on: [`super::Login`].
     pub const LOGIN: &str = "login";
+    /// [`LocksChanged`](crate::LocksChanged): a workspace's locks changed; ask `locks` again.
+    pub const LOCKS: &str = "locks";
+    /// [`Notice`](crate::Notice): something the user should hear about now.
+    pub const NOTICE: &str = "notice";
 }
 
 /// JSON-RPC error codes. The standard ones, then ours from -32000.
@@ -72,6 +84,8 @@ pub mod codes {
     pub const NO_LIBLORE: i64 = -32004;
     /// liblore refused or failed the operation; the message is liblore's.
     pub const LORE_ERROR: i64 = -32005;
+    /// A submit included files someone else has locked.
+    pub const LOCKED: i64 = -32006;
 }
 
 /// A request from a frontend.
@@ -208,6 +222,21 @@ pub struct Workspace {
     /// The last failure, until the next success.
     #[serde(default)]
     pub error: String,
+    /// Seconds between autosyncs; also the fallback check for `on_change`.
+    #[serde(default = "default_interval")]
+    pub interval_s: u64,
+    /// Lock binary files when they are first edited.
+    #[serde(default)]
+    pub lock_on_edit: bool,
+    /// Why autosync is holding back, until it can go on.
+    #[serde(default)]
+    pub warning: String,
+}
+
+pub const DEFAULT_INTERVAL_S: u64 = 300;
+
+fn default_interval() -> u64 {
+    DEFAULT_INTERVAL_S
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,7 +255,9 @@ pub enum WorkspaceState {
 pub enum Autosync {
     #[default]
     Off,
+    /// Every `interval_s`.
     Interval,
+    /// As soon as someone pushes to the branch, and every `interval_s` as a fallback.
     OnChange,
 }
 
@@ -241,6 +272,36 @@ pub struct SubmitParams {
     pub message: String,
     /// Repository-relative paths to commit; other local changes stay local.
     pub paths: Vec<String>,
+    /// Keep your locks on the submitted files; by default the submit releases them.
+    #[serde(default)]
+    pub keep_locks: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PathsParams {
+    pub workspace: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UnlockParams {
+    pub workspace: String,
+    pub paths: Vec<String>,
+    /// Release other people's locks too, which Lore allows repository admins.
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Changes to a workspace's policies; absent fields stay as they are.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WorkspaceSettingsParams {
+    pub workspace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosync: Option<Autosync>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval_s: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_on_edit: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -297,6 +358,11 @@ pub struct Change {
     pub staged: bool,
     #[serde(default)]
     pub conflict: bool,
+    /// Who holds the file's lock; empty when nobody does.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lock: String,
+    #[serde(default)]
+    pub lock_mine: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -396,6 +462,50 @@ pub struct Repository {
 pub struct RepositoriesResult {
     pub remote: String,
     pub repositories: Vec<Repository>,
+}
+
+/// A lock on the current branch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lock {
+    pub path: String,
+    /// The holder's name, or their id when the name is unknown.
+    pub owner: String,
+    pub owner_id: String,
+    pub mine: bool,
+    pub locked_at_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocksResult {
+    pub branch: String,
+    /// Yours first, then by path.
+    pub locks: Vec<Lock>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LockResult {
+    /// Newly locked.
+    pub locked: Vec<String>,
+    /// Already yours.
+    pub already: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct UnlockResult {
+    pub released: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocksChanged {
+    pub workspace: String,
+}
+
+/// A warning for the user: autosync held back, an edit to a file someone else locked, a lock
+/// that could not be taken.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub workspace: String,
+    pub message: String,
 }
 
 /// A sign-in's progress.

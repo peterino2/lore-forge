@@ -136,6 +136,23 @@ pub enum Event {
     DiffFile { path: String, action: Action, file: bool, from: String },
     FileHistory { signature: String, number: u64, action: Action, size: u64, from: String },
     Lock { branch: String, path: String, owner: String, locked_at: u64 },
+    /// The acquire entries that follow were newly locked, or `ignored` (already ours).
+    LockAcquireBegin { ignored: bool },
+    LockAcquired { path: String },
+    /// The release entries that follow; `not_found` when there was no such lock.
+    LockReleaseBegin { not_found: bool },
+    LockReleased { path: String },
+    /// A path's lock holder (empty: unlocked).
+    LockStatus { path: String, owner: String, locked_at: u64 },
+    /// A notification subscription is live for `repository`.
+    Subscribed { repository: String },
+    Unsubscribed { repository: String },
+    BranchCreated { branch: String },
+    BranchDeleted { branch: String },
+    /// Someone pushed `signature` to `branch`.
+    BranchPushed { branch: String, signature: String, number: u64, user_id: String },
+    ResourcesLocked { branch: String, user_id: String, paths: Vec<String> },
+    ResourcesUnlocked { branch: String, user_id: String, paths: Vec<String> },
     Repository { id: String, name: String },
     /// A repository configuration value.
     Config { key: String, value: String },
@@ -378,6 +395,56 @@ impl Lore {
         with_globals(globals, |g| self.call(|cb| unsafe { self.lib.lore_lock_file_query_async(g, &args, cb) }, on))
     }
 
+    /// Locks `paths` on `branch`, as [`Event::LockAcquireBegin`] and [`Event::LockAcquired`].
+    pub fn lock_file_acquire(&self, globals: &Globals, paths: &[String], branch: &str, on: impl FnMut(Event)) -> Result<(), Error> {
+        let paths = strings(paths);
+        let mut args = b::lore_lock_file_acquire_args_t::default();
+        args.paths = array(&paths);
+        args.branch = s(branch);
+        with_globals(globals, |g| self.call(|cb| unsafe { self.lib.lore_lock_file_acquire_async(g, &args, cb) }, on))
+    }
+
+    /// Releases locks on `paths`, as [`Event::LockReleaseBegin`] and [`Event::LockReleased`].
+    /// `owner` and `owner_id` name whose locks; empty for the caller's own.
+    pub fn lock_file_release(
+        &self,
+        globals: &Globals,
+        paths: &[String],
+        branch: &str,
+        owner: &str,
+        owner_id: &str,
+        on: impl FnMut(Event),
+    ) -> Result<(), Error> {
+        let paths = strings(paths);
+        let mut args = b::lore_lock_file_release_args_t::default();
+        args.paths = array(&paths);
+        args.branch = s(branch);
+        args.owner = s(owner);
+        args.owner_id = s(owner_id);
+        with_globals(globals, |g| self.call(|cb| unsafe { self.lib.lore_lock_file_release_async(g, &args, cb) }, on))
+    }
+
+    /// Who holds the locks on `paths`, as [`Event::LockStatus`].
+    pub fn lock_file_status(&self, globals: &Globals, paths: &[String], branch: &str, on: impl FnMut(Event)) -> Result<(), Error> {
+        let paths = strings(paths);
+        let mut args = b::lore_lock_file_status_args_t::default();
+        args.paths = array(&paths);
+        args.branch = s(branch);
+        with_globals(globals, |g| self.call(|cb| unsafe { self.lib.lore_lock_file_status_async(g, &args, cb) }, on))
+    }
+
+    /// Subscribes to the working copy's repository's notifications. Events arrive until the
+    /// subscription ends.
+    pub fn notification_subscribe(&self, globals: &Globals, on: impl FnMut(Event)) -> Result<(), Error> {
+        let args = b::lore_notification_subscribe_args_t::default();
+        with_globals(globals, |g| self.call(|cb| unsafe { self.lib.lore_notification_subscribe_async(g, &args, cb) }, on))
+    }
+
+    pub fn notification_unsubscribe(&self, globals: &Globals, on: impl FnMut(Event)) -> Result<(), Error> {
+        let args = b::lore_notification_unsubscribe_args_t::default();
+        with_globals(globals, |g| self.call(|cb| unsafe { self.lib.lore_notification_unsubscribe_async(g, &args, cb) }, on))
+    }
+
     /// The revisions that changed `path`, newest first, as [`Event::FileHistory`].
     pub fn file_history(&self, globals: &Globals, path: &str, length: u32, on: impl FnMut(Event)) -> Result<(), Error> {
         let mut args = b::lore_file_history_args_t::default();
@@ -608,6 +675,47 @@ unsafe fn decode(event: &b::lore_event_t) -> Event {
                     locked_at: e.locked_at,
                 }
             }
+            b::LORE_EVENT_LOCK_FILE_ACQUIRE_BEGIN => {
+                Event::LockAcquireBegin { ignored: data.lock_file_acquire_begin.ignored != 0 }
+            }
+            b::LORE_EVENT_LOCK_FILE_ACQUIRE => Event::LockAcquired { path: text(&data.lock_file_acquire.path) },
+            b::LORE_EVENT_LOCK_FILE_RELEASE_BEGIN => {
+                Event::LockReleaseBegin { not_found: data.lock_file_release_begin.not_found != 0 }
+            }
+            b::LORE_EVENT_LOCK_FILE_RELEASE => Event::LockReleased { path: text(&data.lock_file_release.path) },
+            b::LORE_EVENT_LOCK_FILE_STATUS => {
+                let e = &data.lock_file_status;
+                Event::LockStatus { path: text(&e.path), owner: text(&e.owner), locked_at: e.locked_at }
+            }
+            b::LORE_EVENT_NOTIFICATION_SUBSCRIBED => {
+                Event::Subscribed { repository: hex(&data.notification_subscribed.repository.data) }
+            }
+            b::LORE_EVENT_NOTIFICATION_UNSUBSCRIBED => {
+                Event::Unsubscribed { repository: hex(&data.notification_unsubscribed.repository.data) }
+            }
+            b::LORE_EVENT_NOTIFICATION_BRANCH_CREATED => {
+                Event::BranchCreated { branch: hex(&data.notification_branch_created.branch.data) }
+            }
+            b::LORE_EVENT_NOTIFICATION_BRANCH_DELETED => {
+                Event::BranchDeleted { branch: hex(&data.notification_branch_deleted.branch.data) }
+            }
+            b::LORE_EVENT_NOTIFICATION_BRANCH_PUSHED => {
+                let e = &data.notification_branch_pushed;
+                Event::BranchPushed {
+                    branch: hex(&e.branch.data),
+                    signature: hex(&e.revision.data),
+                    number: e.revision_number,
+                    user_id: text(&e.user_id),
+                }
+            }
+            b::LORE_EVENT_NOTIFICATION_RESOURCE_LOCKED => {
+                let e = &data.notification_resource_locked;
+                Event::ResourcesLocked { branch: hex(&e.branch.data), user_id: text(&e.user_id), paths: texts(&e.paths) }
+            }
+            b::LORE_EVENT_NOTIFICATION_RESOURCE_UNLOCKED => {
+                let e = &data.notification_resource_unlocked;
+                Event::ResourcesUnlocked { branch: hex(&e.branch.data), user_id: text(&e.user_id), paths: texts(&e.paths) }
+            }
             b::LORE_EVENT_REPOSITORY_LIST_ENTRY => {
                 let e = &data.repository_list_entry;
                 Event::Repository { id: hex(&e.id.data), name: text(&e.name) }
@@ -684,6 +792,15 @@ fn text(value: &b::lore_string_t) -> String {
     // SAFETY: liblore guarantees `length` bytes at `string` for the callback's duration.
     let bytes = unsafe { std::slice::from_raw_parts(value.string.cast::<u8>(), value.length) };
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Copies a liblore string array.
+fn texts(value: &b::lore_string_array_t) -> Vec<String> {
+    if value.count == 0 || value.ptr.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: liblore guarantees `count` strings at `ptr` for the callback's duration.
+    unsafe { std::slice::from_raw_parts(value.ptr, value.count) }.iter().map(text).collect()
 }
 
 pub fn hex(bytes: &[u8]) -> String {

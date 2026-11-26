@@ -33,6 +33,27 @@ void Repo::Reset() {
     file_history_loading.clear();
     changes_state = Load::None;
     changes.clear();
+    locks_state = Load::None;
+    locks_error.clear();
+    locks.clear();
+}
+
+void Repo::ResetLocks() {
+    // Keeps the generation, so answers already on their way to other views still land.
+    dirs.clear();
+    dir_state.clear();
+    dir_errors.clear();
+    if (changes_state != Load::Loading)
+        changes_state = Load::None;
+    if (locks_state != Load::Loading)
+        locks_state = Load::None;
+}
+
+const Lock *Repo::FindLock(const std::string &path) const {
+    for (const auto &l : locks)
+        if (l.path == path)
+            return &l;
+    return nullptr;
 }
 
 const Revision *Repo::FindRevision(const std::string &signature) const {
@@ -87,6 +108,9 @@ std::vector<Workspace> ParseWorkspaces(const json::Value &list, const std::vecto
         w.behind = item["behind"].boolean();
         w.online = item["online"].boolean();
         w.signed_in = item["signed_in"].boolean();
+        w.warning = item["warning"].str();
+        w.interval_s = uint64_t(item["interval_s"].num(300));
+        w.lock_on_edit = item["lock_on_edit"].boolean();
         for (const auto &old : previous)
             if (old.id == w.id)
                 w.activity = old.activity;
@@ -104,6 +128,8 @@ std::vector<Change> ParseChanges(const json::Value &list) {
         c.action = ParseAction(item["action"].str());
         c.staged = item["staged"].boolean();
         c.conflict = item["conflict"].boolean();
+        c.lock = item["lock"].str();
+        c.lock_mine = item["lock_mine"].boolean();
         out.push_back(std::move(c));
     }
     return out;
@@ -154,6 +180,20 @@ std::vector<FileEntry> ParseEntries(const json::Value &list) {
         e.size = uint64_t(item["size"].num());
         e.change = ParseAction(item["change"].str());
         out.push_back(std::move(e));
+    }
+    return out;
+}
+
+std::vector<Lock> ParseLocks(const json::Value &list) {
+    std::vector<Lock> out;
+    for (const auto &item : list.items()) {
+        Lock l;
+        l.path = item["path"].str();
+        l.owner = item["owner"].str();
+        l.owner_id = item["owner_id"].str();
+        l.mine = item["mine"].boolean();
+        l.locked_at_ms = uint64_t(item["locked_at_ms"].num());
+        out.push_back(std::move(l));
     }
     return out;
 }

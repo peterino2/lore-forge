@@ -112,6 +112,56 @@ const char *StateLabel(model::Action action, ImU32 &colour) {
     }
 }
 
+// The pixel checkbox: an inset square, filled when on.
+void PixelCheck(ImVec2 p, bool on, bool enabled = true) {
+    Box(p, {p.x + 12, p.y + 12}, enabled ? theme::kMuted : theme::kRaised);
+    Box({p.x + 1, p.y + 1}, {p.x + 11, p.y + 11}, theme::kInk);
+    if (on)
+        Box({p.x + 3, p.y + 3}, {p.x + 9, p.y + 9}, enabled ? theme::kForge : theme::kRaised);
+}
+
+// A checkbox with a label after it, as tall as a button. True when clicked.
+bool CheckBox(const char *label, bool &value, bool enabled = true) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float h = ImGui::GetFrameHeight();
+    ImGui::BeginDisabled(!enabled);
+    bool clicked = ImGui::InvisibleButton(label, {20 + ImGui::CalcTextSize(label).x, h});
+    ImGui::EndDisabled();
+    if (clicked)
+        value = !value;
+    PixelCheck({p.x, std::floor(p.y + (h - 12) / 2)}, value, enabled);
+    ImU32 colour = !enabled ? theme::kMuted : ImGui::IsItemHovered() ? theme::kSpark : theme::kPaper;
+    theme::TextAt({p.x + 20, std::floor(p.y + (h - ImGui::GetTextLineHeight()) / 2)}, colour, label);
+    return clicked;
+}
+
+float CheckBoxWidth(const char *label) {
+    return 20 + ImGui::CalcTextSize(label).x;
+}
+
+// Whether a click adds to a selection instead of replacing it.
+bool Adding() {
+    const ImGuiIO &io = ImGui::GetIO();
+    return io.KeyCtrl || io.KeySuper || io.KeyShift;
+}
+
+// A click on a row of a list with several rows chosen at once.
+void Choose(std::set<std::string> &chosen, const std::string &key) {
+    if (!Adding()) {
+        chosen = {key};
+    } else if (!chosen.erase(key)) {
+        chosen.insert(key);
+    }
+}
+
+const char *AutosyncLabel(const std::string &autosync) {
+    if (autosync == "interval")
+        return "INTERVAL";
+    if (autosync == "on_change")
+        return "ON CHANGE";
+    return "OFF";
+}
+
 } // namespace
 
 void Explorer::SetTab(const std::string &name) {
@@ -121,6 +171,8 @@ void Explorer::SetTab(const std::string &name) {
         tab_ = Tab::Tree;
     else if (name == "changes")
         tab_ = Tab::Changes;
+    else if (name == "locks")
+        tab_ = Tab::Locks;
     else
         tab_ = Tab::Files;
 }
@@ -247,8 +299,17 @@ void Explorer::DrawBar(const model::Workspace &ws, const model::Repo &repo, Expl
     if (ws.state != "unknown" && !ws.online)
         flag("OFFLINE", theme::kRed);
 
+    if (ws.lock_on_edit)
+        flag("LOCK ON EDIT", theme::kBlue);
+
     bool busy = ws.state == "syncing";
-    float button_x = std::floor(right - theme::ButtonWidth("SYNC"));
+    std::string autosync = "AUTO ";
+    if (ws.autosync == "interval")
+        autosync += ws.interval_s % 60 ? std::to_string(ws.interval_s) + "S" : std::to_string(ws.interval_s / 60) + "M";
+    else
+        autosync += AutosyncLabel(ws.autosync);
+    float autosync_w = theme::ButtonWidth(autosync.c_str());
+    float button_x = std::floor(right - theme::ButtonWidth("SYNC") - autosync_w - 12);
     bool sign_in = ws.state != "unknown" && ws.online && !ws.signed_in;
     if (sign_in)
         button_x -= theme::ButtonWidth("SIGN IN") + 12;
@@ -265,6 +326,14 @@ void Explorer::DrawBar(const model::Workspace &ws, const model::Repo &repo, Expl
             host.SignIn();
         ImGui::SameLine(0, 12);
     }
+    if (theme::Button(autosync.c_str(), connected)) {
+        interval_min_ = int(std::max<uint64_t>(1, ws.interval_s / 60));
+        ImGui::OpenPopup("autosync");
+    }
+    if (ImGui::IsItemHovered() && !ImGui::IsPopupOpen("autosync"))
+        ImGui::SetTooltip("autosync pulls others' revisions; it never pushes");
+    DrawAutosync(ws, host, connected);
+    ImGui::SameLine(0, 12);
     if (theme::Button("SYNC", connected && !busy && ws.signed_in, !sign_in))
         host.Sync();
     ImGui::SetCursorScreenPos({p.x, p.y + ImGui::GetFrameHeight() + 2 + 6});
@@ -273,7 +342,52 @@ void Explorer::DrawBar(const model::Workspace &ws, const model::Repo &repo, Expl
         ImGui::TextWrapped("%s", ws.error.c_str());
         ImGui::PopStyleColor();
     }
+    if (!ws.warning.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::kSpark);
+        ImGui::TextWrapped("%s", ws.warning.c_str());
+        ImGui::PopStyleColor();
+    }
     Gap(4);
+}
+
+// The AUTO button's popup: when to pull, and locking binary files on their first edit.
+void Explorer::DrawAutosync(const model::Workspace &ws, ExplorerHost &host, bool connected) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12, 10});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8, 8});
+    if (!ImGui::BeginPopup("autosync")) {
+        ImGui::PopStyleVar(2);
+        return;
+    }
+    theme::TextColoured(theme::kMuted, "AUTOSYNC");
+    const char *modes[] = {"off", "interval", "on_change"};
+    for (size_t i = 0; i < 3; ++i) {
+        if (i)
+            ImGui::SameLine(0, 8);
+        if (theme::Button(AutosyncLabel(modes[i]), connected, ws.autosync == modes[i]) && ws.autosync != modes[i])
+            host.SetAutosync(modes[i], uint64_t(interval_min_) * 60);
+    }
+    ImGui::AlignTextToFramePadding();
+    theme::TextColoured(ws.autosync == "off" ? theme::kRaised : theme::kMuted, "EVERY");
+    ImGui::SameLine(0, 8);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::kInk);
+    ImGui::SetNextItemWidth(110);
+    ImGui::InputInt("##minutes", &interval_min_, 1, 5);
+    ImGui::PopStyleColor();
+    interval_min_ = std::clamp(interval_min_, 1, 24 * 60);
+    if (ImGui::IsItemDeactivatedAfterEdit() || (ImGui::IsItemEdited() && !ImGui::IsItemActive()))
+        host.SetAutosync(ws.autosync, uint64_t(interval_min_) * 60);
+    ImGui::SameLine(0, 8);
+    theme::TextColoured(ws.autosync == "off" ? theme::kRaised : theme::kMuted, "MIN");
+    theme::TextColoured(theme::kMuted, ws.autosync == "on_change" ? "pulls when someone pushes; checks every interval too"
+                                       : ws.autosync == "interval" ? "pulls every interval"
+                                                                   : "pulls only on SYNC");
+    theme::TextColoured(theme::kMuted, "held back while your edits overlap theirs");
+    theme::Rule();
+    bool lock_on_edit = ws.lock_on_edit;
+    if (CheckBox("LOCK BINARY FILES ON FIRST EDIT", lock_on_edit, connected))
+        host.SetLockOnEdit(lock_on_edit);
+    ImGui::EndPopup();
+    ImGui::PopStyleVar(2);
 }
 
 void Explorer::Draw(const model::Workspace &ws, model::Repo &repo, ExplorerHost &host, bool connected) {
@@ -285,6 +399,9 @@ void Explorer::Draw(const model::Workspace &ws, model::Repo &repo, ExplorerHost 
         open_dirs_.clear();
         open_branches_.clear();
         open_revisions_.clear();
+        marked_.clear();
+        lock_marked_.clear();
+        keep_locks_ = false;
         graph_key_ = 0;
         graph_.clear();
     }
@@ -312,6 +429,12 @@ void Explorer::Draw(const model::Workspace &ws, model::Repo &repo, ExplorerHost 
     std::string changes = ws.changes ? "CHANGES " + std::to_string(ws.changes) : "CHANGES";
     if (theme::Tab(changes.c_str(), tab_ == Tab::Changes))
         tab_ = Tab::Changes;
+    ImGui::SameLine();
+    if (connected && repo.locks_state == model::Load::None)
+        host.LoadLocks();
+    std::string locks = repo.locks.empty() ? "LOCKS" : "LOCKS " + std::to_string(repo.locks.size());
+    if (theme::Tab(locks.c_str(), tab_ == Tab::Locks))
+        tab_ = Tab::Locks;
     ImGui::PopStyleVar();
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::kPanel);
@@ -321,10 +444,11 @@ void Explorer::Draw(const model::Workspace &ws, model::Repo &repo, ExplorerHost 
         theme::TextColoured(theme::kMuted, "no service");
     } else {
         switch (tab_) {
-        case Tab::Files: DrawFiles(repo, host); break;
+        case Tab::Files: DrawFiles(ws, repo, host); break;
         case Tab::Graph: DrawGraph(repo, host); break;
         case Tab::Tree: DrawTree(repo, host); break;
         case Tab::Changes: DrawChanges(ws, repo, host, connected); break;
+        case Tab::Locks: DrawLocks(ws, repo, host, connected); break;
         }
         if (tab_ == Tab::Files)
             DrawFileDetails(ws, repo, host);
@@ -336,15 +460,33 @@ void Explorer::Draw(const model::Workspace &ws, model::Repo &repo, ExplorerHost 
 
 // ---- Files
 
-void Explorer::DrawFiles(model::Repo &repo, ExplorerHost &host) {
+void Explorer::DrawFiles(const model::Workspace &ws, model::Repo &repo, ExplorerHost &host) {
     if (repo.dir_state[dir_] == model::Load::None)
         host.LoadDir(dir_);
+    const ImVec2 row = ImGui::GetCursorScreenPos();
+    const float row_right = row.x + ImGui::GetContentRegionAvail().x;
     if (theme::Button("UP", !dir_.empty()))
         dir_ = Parent(dir_);
     ImGui::SameLine(0, 12);
     if (theme::Button("REFRESH"))
         host.Refresh();
     float y = ImGui::GetItemRectMin().y + 4;
+
+    // LOCK and UNLOCK act on the chosen files, right-aligned on this row.
+    std::vector<std::string> to_lock, to_unlock;
+    for (const auto &path : marked_) {
+        const model::FileEntry *e = repo.FindEntry(path);
+        if (!e || e->change == model::Action::Delete)
+            continue;
+        if (e->lock.empty())
+            to_lock.push_back(path);
+        else if (e->lock_mine)
+            to_unlock.push_back(path);
+    }
+    bool can = ws.signed_in && ws.state != "syncing";
+    float buttons_x = std::floor(row_right - theme::ButtonWidth("LOCK") - theme::ButtonWidth("UNLOCK") - 12);
+    float crumbs_right = buttons_x - 16;
+    ImGui::PushClipRect({row.x, row.y}, {crumbs_right, row.y + ImGui::GetFrameHeight() + 2}, true);
     std::vector<std::pair<std::string, std::string>> crumbs = {{"/", ""}};
     for (std::string d = dir_; !d.empty(); d = Parent(d))
         crumbs.insert(crumbs.begin() + 1, {BaseName(d), d});
@@ -365,6 +507,15 @@ void Explorer::DrawFiles(model::Repo &repo, ExplorerHost &host) {
         theme::TextAt(at, ImGui::IsItemHovered() ? theme::kSpark : last ? theme::kPaper : theme::kMuted, label.c_str());
         ImGui::PopID();
     }
+    ImGui::PopClipRect();
+    ImGui::SetCursorScreenPos({buttons_x, row.y});
+    if (theme::Button("LOCK", can && !to_lock.empty()))
+        host.Lock(to_lock);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("lock the chosen files so nobody else submits them; ctrl-click chooses several");
+    ImGui::SameLine(0, 12);
+    if (theme::Button("UNLOCK", can && !to_unlock.empty()))
+        host.Unlock(to_unlock, false);
     Gap(6);
 
     const float details_h = 156;
@@ -442,13 +593,15 @@ void Explorer::DrawFileList(model::Repo &repo, ExplorerHost &host) {
     std::string open_dir;
     for (const auto &e : listed->second) {
         ImGui::PushID(e.name.c_str());
-        if (theme::Row("entry", selected_path_ == e.path, kRowH))
+        if (theme::Row("entry", marked_.count(e.path) || selected_path_ == e.path, kRowH)) {
             selected_path_ = e.path;
+            Choose(marked_, e.path);
+        }
         bool hovered = ImGui::IsItemHovered();
         if (hovered && e.dir && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
             open_dir = e.path;
         if (hovered && !e.lock.empty())
-            ImGui::SetTooltip("locked by %s", e.lock.c_str());
+            ImGui::SetTooltip("locked by %s", e.lock_mine ? "you" : e.lock.c_str());
         ImVec2 p = ImGui::GetItemRectMin();
         float y = p.y + 2;
         if (e.dir)
@@ -505,8 +658,11 @@ void Explorer::DrawFileDetails(const model::Workspace &ws, model::Repo &repo, Ex
         ImU32 colour = 0;
         if (StateLabel(e->change, colour) && e->change != model::Action::Delete)
             facts += e->change == model::Action::Add ? "   new here" : "   changed here";
-        if (!e->lock.empty())
-            facts += "   locked by " + e->lock;
+    }
+    if (e && !e->lock.empty()) {
+        const model::Lock *lock = repo.FindLock(e->path);
+        std::string since = lock && lock->locked_at_ms ? " since " + model::Date(lock->locked_at_ms) : "";
+        facts += "   locked by " + (e->lock_mine ? std::string("you") : e->lock) + since;
     }
     theme::TextColoured(theme::kMuted, facts.c_str());
     if (e && !e->dir && e->change != model::Action::Add) {
@@ -749,19 +905,33 @@ void Explorer::DrawChanges(const model::Workspace &ws, model::Repo &repo, Explor
     if (theme::Button("RESCAN", !busy))
         host.LoadChanges();
     ImGui::SameLine(0, 12);
-    int checked = 0;
-    for (const auto &c : repo.changes)
-        checked += !repo.unchecked.count(c.path);
+    // Files someone else has locked stay out of the submit whatever is chosen.
+    int checked = 0, blocked = 0;
+    std::vector<std::string> to_lock;
+    for (const auto &c : repo.changes) {
+        bool on = !repo.unchecked.count(c.path) && !c.Blocked();
+        checked += on;
+        blocked += c.Blocked();
+        if (on && c.lock.empty() && c.action != model::Action::Delete)
+            to_lock.push_back(c.path);
+    }
     if (theme::Button("ALL", !repo.changes.empty()))
         repo.unchecked.clear();
     ImGui::SameLine(0, 12);
     if (theme::Button("NONE", !repo.changes.empty()))
         for (const auto &c : repo.changes)
             repo.unchecked.insert(c.path);
+    ImGui::SameLine(0, 12);
+    if (theme::Button("LOCK", connected && !busy && ws.signed_in && !to_lock.empty()))
+        host.Lock(to_lock);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("lock the chosen files nobody holds yet");
     ImGui::SameLine(0, 16);
     ImGui::AlignTextToFramePadding();
     std::string count = std::to_string(checked) + "/" + std::to_string(repo.changes.size()) + " chosen";
-    theme::TextColoured(theme::kMuted, count.c_str());
+    if (blocked)
+        count += ", " + std::to_string(blocked) + " locked by others";
+    theme::TextColoured(blocked ? theme::kSpark : theme::kMuted, count.c_str());
     Gap(6);
 
     const float compose_h = 128;
@@ -775,24 +945,30 @@ void Explorer::DrawChanges(const model::Workspace &ws, model::Repo &repo, Explor
         Note(ws.ahead ? "nothing changed here; unpushed revisions remain" : "nothing changed here");
     for (const auto &c : repo.changes) {
         ImGui::PushID(c.path.c_str());
-        bool on = !repo.unchecked.count(c.path);
-        if (theme::Row("change", false, kRowH)) {
+        bool on = !repo.unchecked.count(c.path) && !c.Blocked();
+        if (theme::Row("change", false, kRowH) && !c.Blocked()) {
             if (on)
                 repo.unchecked.insert(c.path);
             else
                 repo.unchecked.erase(c.path);
             on = !on;
         }
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        bool hovered = ImGui::IsItemHovered();
+        if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
             GoToFile(c.path);
+        if (hovered && c.Blocked())
+            ImGui::SetTooltip("locked by %s; SUBMIT leaves it out until the lock is released", c.lock.c_str());
         ImVec2 p = ImGui::GetItemRectMin();
-        // A pixel checkbox: an inset square, filled when chosen.
-        Box({p.x + 8, p.y + 4}, {p.x + 20, p.y + 16}, theme::kMuted);
-        Box({p.x + 9, p.y + 5}, {p.x + 19, p.y + 15}, theme::kInk);
-        if (on)
-            Box({p.x + 11, p.y + 7}, {p.x + 17, p.y + 13}, theme::kForge);
+        PixelCheck({p.x + 8, p.y + 4}, on, !c.Blocked());
+        float text_right = p.x + width - 90;
+        if (!c.lock.empty()) {
+            std::string tag = c.lock_mine ? "LOCK" : "LOCKED BY " + c.lock;
+            float tag_x = std::floor(p.x + width - 90 - theme::TagWidth(tag.c_str()));
+            theme::TagAt({tag_x, p.y + 2}, tag.c_str(), c.lock_mine ? theme::kBlue : theme::kRed);
+            text_right = tag_x - 10;
+        }
         std::string text = c.from.empty() ? c.path : c.from + " -> " + c.path;
-        theme::TextAt({p.x + 30, p.y + 2}, on ? theme::kPaper : theme::kMuted, text.c_str(), p.x + width - 90);
+        theme::TextAt({p.x + 30, p.y + 2}, on ? theme::kPaper : theme::kMuted, text.c_str(), text_right);
         ImU32 colour = 0;
         if (const char *label = StateLabel(c.action, colour))
             theme::TagAt({p.x + width - 80, p.y + 2}, label, colour);
@@ -804,23 +980,83 @@ void Explorer::DrawChanges(const model::Workspace &ws, model::Repo &repo, Explor
     Gap(8);
 
     theme::TextColoured(theme::kMuted, "MESSAGE");
-    float button_w = theme::ButtonWidth("SUBMIT");
+    float column_w = std::max(theme::ButtonWidth("SUBMIT"), CheckBoxWidth("KEEP LOCKS"));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::kInk);
     ImGui::InputTextMultiline("##message", message_, sizeof message_,
-                              {ImGui::GetContentRegionAvail().x - button_w - 12, compose_h - 32});
+                              {ImGui::GetContentRegionAvail().x - column_w - 12, compose_h - 32});
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 12);
+    const ImVec2 column = ImGui::GetCursorScreenPos();
     bool has_message = message_[0] != 0;
     bool can_submit = connected && !busy && ws.signed_in && checked > 0 && has_message;
     bool can_push = connected && !busy && ws.signed_in && repo.changes.empty() && ws.ahead;
     if (can_push) {
         if (theme::Button("PUSH", true, true))
-            host.Submit("", {});
+            host.Submit("", {}, false);
     } else if (theme::Button("SUBMIT", can_submit, true)) {
         std::vector<std::string> paths;
         for (const auto &c : repo.changes)
-            if (!repo.unchecked.count(c.path))
+            if (!repo.unchecked.count(c.path) && !c.Blocked())
                 paths.push_back(c.path);
-        host.Submit(message_, paths);
+        host.Submit(message_, paths, keep_locks_);
     }
+    ImGui::SetCursorScreenPos({column.x, column.y + ImGui::GetFrameHeight() + 10});
+    CheckBox("KEEP LOCKS", keep_locks_, !can_push);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("hold your locks on the submitted files; otherwise SUBMIT releases them");
+}
+
+// ---- Locks
+
+void Explorer::DrawLocks(const model::Workspace &ws, model::Repo &repo, ExplorerHost &host, bool connected) {
+    if (repo.locks_state == model::Load::None)
+        host.LoadLocks();
+    std::vector<std::string> mine, theirs;
+    for (const auto &l : repo.locks)
+        if (lock_marked_.count(l.path))
+            (l.mine ? mine : theirs).push_back(l.path);
+    bool can = connected && ws.signed_in && ws.state != "syncing";
+    if (theme::Button("REFRESH", repo.locks_state != model::Load::Loading))
+        host.LoadLocks();
+    ImGui::SameLine(0, 12);
+    if (theme::Button("UNLOCK", can && !mine.empty()))
+        host.Unlock(mine, false);
+    ImGui::SameLine(0, 12);
+    if (theme::Button("FORCE UNLOCK", can && !theirs.empty()))
+        host.Unlock(theirs, true);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("release other people's locks; the server allows it to repository admins");
+    ImGui::SameLine(0, 16);
+    ImGui::AlignTextToFramePadding();
+    std::string branch = repo.locks_branch.empty() ? ws.branch : repo.locks_branch;
+    size_t yours = std::count_if(repo.locks.begin(), repo.locks.end(), [](const model::Lock &l) { return l.mine; });
+    std::string count = std::to_string(repo.locks.size()) + " on " + branch + ", " + std::to_string(yours) + " yours";
+    theme::TextColoured(theme::kMuted, count.c_str());
+    Gap(6);
+
+    BeginList("locks", {0, 0});
+    float width = ImGui::GetContentRegionAvail().x;
+    const float owner_x = std::floor(width * 0.55f), since_x = width - 140;
+    HeaderRow({{30, "FILE"}, {owner_x, "HELD BY"}, {since_x, "SINCE"}});
+    if (repo.locks_state == model::Load::Failed)
+        Note(repo.locks_error.c_str(), theme::kRed);
+    else if (repo.locks.empty())
+        Note(repo.locks_state == model::Load::Ready ? "nobody holds a lock on this branch" : "reading");
+    for (const auto &l : repo.locks) {
+        ImGui::PushID(l.path.c_str());
+        if (theme::Row("lock", lock_marked_.count(l.path) > 0, kRowH))
+            Choose(lock_marked_, l.path);
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            GoToFile(l.path);
+        ImVec2 p = ImGui::GetItemRectMin();
+        ImU32 colour = l.mine ? theme::kBlue : theme::kRed;
+        Box({p.x + 10, p.y + 6}, {p.x + 18, p.y + 14}, colour);
+        theme::TextAt({p.x + 30, p.y + 2}, theme::kPaper, l.path.c_str(), p.x + owner_x - 12);
+        theme::TextAt({p.x + owner_x, p.y + 2}, l.mine ? theme::kBlue : theme::kPaper,
+                      l.mine ? "you" : l.owner.c_str(), p.x + since_x - 12);
+        std::string since = model::Date(l.locked_at_ms);
+        theme::TextAt({p.x + since_x, p.y + 2}, theme::kMuted, since.c_str());
+        ImGui::PopID();
+    }
+    EndList();
 }

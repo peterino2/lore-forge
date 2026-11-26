@@ -2,16 +2,25 @@
 """Drives forge-service over its socket as the desktop GUI would, against a real loreserver
 and lore-forge. Run by scripts/e2e-lore.sh, which starts everything and passes:
 
-    desktop-e2e.py SOCKET FORGE_URL COOKIE_JAR LORE_REMOTE WORK_DIR
+    desktop-e2e.py SOCKET FORGE_URL COOKIE_JAR LORE_REMOTE WORK_DIR LORE_CLI BOB_WORKING_COPY
 
 Signs in through the device flow (approving it as the cookie jar's user), lists and clones
 alice/demo, reads files, history and a revision, submits some of the local changes, then adds
-the CLI's working copy and syncs it. Exits nonzero with a message on the first failure.
+the CLI's working copy and syncs it.
+
+Then locks and policies, with bob (a writer on alice/demo, through the `lore` CLI in his own
+working copy) on the other side: bob's lock reaches alice's service, her edit to his file is
+warned about and refused on submit, she force-releases it, a submit releases her own locks,
+lock-on-edit takes the lock of an edited binary file, autosync pulls bob's push, and holds
+back when her edits overlap his.
+
+Exits nonzero with a message on the first failure.
 """
 
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -33,6 +42,7 @@ class Service:
         self.buffer = b""
         self.next_id = 0
         self.notifications = []
+        self.notices = []
         self.responses = {}
 
     def _read(self):
@@ -45,6 +55,8 @@ class Service:
         message = json.loads(line)
         if "method" in message:
             self.notifications.append(message)
+            if message["method"] == "notice":
+                self.notices.append(message["params"]["message"])
         else:
             self.responses[message["id"]] = message
 
@@ -64,6 +76,35 @@ class Service:
         if "error" in answer:
             fail(f"{method}: {answer['error']['message']}")
         return answer["result"]
+
+    def refused(self, method, params, code):
+        """Calls `method` expecting error `code`; returns the error message."""
+        answer = self.response(self.send(method, params))
+        if "error" not in answer:
+            fail(f"{method} {params} was not refused")
+        if answer["error"]["code"] != code:
+            fail(f"{method} was refused with {answer['error']}, not code {code}")
+        return answer["error"]["message"]
+
+    def until(self, what, check, timeout=TIMEOUT_S):
+        """Polls `check` (which may make calls) until it returns something true."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            value = check()
+            if value:
+                return value
+            time.sleep(0.3)
+        fail(f"timed out waiting for {what}")
+
+    def notice(self, text, timeout=TIMEOUT_S):
+        """Waits for a notice containing `text`."""
+
+        def seen():
+            # A cheap call reads whatever has arrived.
+            self.call("status")
+            return next((n for n in self.notices if text in n), None)
+
+        return self.until(f"a notice about {text!r}", seen, timeout)
 
     def wait(self, method, match):
         """The first notification `method` whose params satisfy `match`, dropping those before."""
@@ -110,12 +151,12 @@ def approve(forge, jar, code):
 
 
 def main():
-    sock_path, forge, jar, remote, work = sys.argv[1:6]
+    sock_path, forge, jar, remote, work, lore_cli, bob_wc = sys.argv[1:8]
     service = Service(sock_path)
 
     step = lambda text: print(f"   {text}")
 
-    hello = service.call("hello", {"protocol": 2, "client": "desktop-e2e"})
+    hello = service.call("hello", {"protocol": 3, "client": "desktop-e2e"})
     step(f"hello: {hello['service']}")
     status = service.call("status")
     if "loaded" not in status["liblore"]:
@@ -133,6 +174,7 @@ def main():
     if done["phase"] != "done" or done.get("message") != "alice":
         fail(f"sign-in ended {done}")
     accounts = service.call("status")["accounts"]
+    # With no working copy yet to resolve names through, the account carries the username.
     if not any(a.get("name") == "alice" for a in accounts):
         fail(f"status does not list alice's account: {accounts}")
     step("signed in as alice")
@@ -164,8 +206,9 @@ def main():
     for want in ["First revision", "Second revision", "Feature work", "Main moves on"]:
         if want not in messages:
             fail(f"history lacks {want!r}: {messages}")
+    # liblore names the signed-in user by username and others by display name.
     if any(r["author"] != "alice" for r in history["revisions"] if r["message"]):
-        fail("history does not name alice as the author")
+        fail(f"history does not name alice as the author: {sorted({r['author'] for r in history['revisions']})}")
     merge = history["revisions"][0]
     if len(merge["parents"]) != 2:
         fail(f"the newest revision is not the merge: {merge}")
@@ -220,7 +263,126 @@ def main():
     step(f"working copy synced to r{newest['number']}, local.txt kept")
 
     service.call("workspace_remove", {"workspace": cli_ws})
+
+    locks_and_policies(service, ws, into, lore_cli, bob_wc)
     service.call("shutdown")
+
+
+def write(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def locks_and_policies(service, ws, into, lore_cli, bob_wc):
+    step = lambda text: print(f"   {text}")
+    bob_env = dict(os.environ, LORE_AUTH_PATH=os.path.join(os.path.dirname(bob_wc), "auth-bob"))
+
+    def bob(*args):
+        done = subprocess.run([lore_cli, *args], cwd=bob_wc, env=bob_env, capture_output=True, text=True)
+        if done.returncode != 0:
+            fail(f"bob: lore {' '.join(args)}: {done.stdout}{done.stderr}")
+        return done.stdout
+
+    def locks():
+        return {l["path"]: l for l in service.call("locks", {"workspace": ws})["locks"]}
+
+    def changes():
+        return {c["path"]: c for c in service.call("changes", {"workspace": ws})["changes"]}
+
+    # kept.txt is still a local change from the submit above; it stays out of the way.
+    got = service.call("lock", {"workspace": ws, "paths": ["a.txt"]})
+    if got["locked"] != ["a.txt"]:
+        fail(f"lock answered {got}")
+    if service.call("lock", {"workspace": ws, "paths": ["a.txt"]})["already"] != ["a.txt"]:
+        fail("locking again does not report the lock as already held")
+    mine = locks().get("a.txt")
+    if not mine or not mine["mine"] or mine["owner"] != "alice":
+        fail(f"locks shows {mine}")
+    step("alice locks a.txt")
+
+    bob("sync")
+    bob("lock", "acquire", "d.txt")
+    held = service.until("bob's lock to reach alice", lambda: locks().get("d.txt"))
+    if held["mine"] or held["owner"] != "Bob Example":
+        fail(f"bob's lock shows as {held}")
+    step("bob's lock on d.txt reaches alice's service")
+
+    write(os.path.join(into, "d.txt"), "alice's edit\n")
+    service.notice("d.txt is locked by Bob Example")
+    change = service.until("d.txt in changes", lambda: changes().get("d.txt"))
+    if change["lock"] != "Bob Example" or change["lock_mine"]:
+        fail(f"changes shows d.txt as {change}")
+    message = service.refused("submit", {"workspace": ws, "message": "Over bob's lock", "paths": ["d.txt"]}, -32006)
+    if "d.txt is locked by Bob Example" not in message:
+        fail(f"the refusal says {message!r}")
+    service.refused("lock", {"workspace": ws, "paths": ["d.txt"]}, -32006)
+    service.refused("unlock", {"workspace": ws, "paths": ["d.txt"]}, -32006)
+    step("alice's edit to d.txt is warned about; submit, lock and unlock are refused")
+
+    released = service.call("unlock", {"workspace": ws, "paths": ["d.txt"], "force": True})["released"]
+    if released != ["d.txt"] or "d.txt" in locks():
+        fail(f"force unlock released {released}")
+    step("alice, the repository's owner, force-releases bob's lock")
+
+    write(os.path.join(into, "a.txt"), "six\n")
+    service.until("a.txt in changes", lambda: "a.txt" in changes())
+    service.call("submit", {"workspace": ws, "message": "Locked edits", "paths": ["a.txt", "d.txt"]})
+    done = service.finished(ws, "submit")
+    if "released a.txt" not in done["message"] or locks():
+        fail(f"the submit did not release a.txt: {done['message']!r}, locks {locks()}")
+    step(f"submit releases alice's lock ({done['message']})")
+
+    # Lock on edit: a tracked binary file, and a text file beside it.
+    with open(os.path.join(into, "art.bin"), "wb") as f:
+        f.write(b"\x00\x01art")
+    service.until("art.bin in changes", lambda: "art.bin" in changes())
+    service.call("submit", {"workspace": ws, "message": "Add art", "paths": ["art.bin"]})
+    service.finished(ws, "submit")
+    settings = service.call("workspace_settings", {"workspace": ws, "lock_on_edit": True})
+    if not settings["lock_on_edit"]:
+        fail(f"workspace_settings answered {settings}")
+    with open(os.path.join(into, "art.bin"), "wb") as f:
+        f.write(b"\x00\x02art")
+    write(os.path.join(into, "e.txt"), "text edit\n")
+    taken = service.until("the lock on art.bin", lambda: locks().get("art.bin"))
+    if not taken["mine"] or "e.txt" in locks():
+        fail(f"lock on edit took {sorted(locks())}")
+    service.call("submit", {"workspace": ws, "message": "Edit art", "paths": ["art.bin", "e.txt"]})
+    service.finished(ws, "submit")
+    if locks():
+        fail(f"locks left after submitting art.bin: {sorted(locks())}")
+    step("lock on edit locks the edited binary file, not the text file")
+
+    # Autosync on change: bob's push arrives without a sync from alice.
+    service.call("workspace_settings", {"workspace": ws, "autosync": "on_change", "lock_on_edit": False})
+    bob("sync")
+    write(os.path.join(bob_wc, "c.txt"), "bob's art\n")
+    bob("stage", "c.txt")
+    bob("commit", "Bob updates c.txt")
+    bob("push")
+    service.until("autosync to bring c.txt", lambda: read(os.path.join(into, "c.txt")) == "bob's art\n")
+    step("autosync pulls bob's push")
+
+    # Overlapping edits: autosync holds back and warns; alice's edit stays.
+    write(os.path.join(into, "c.txt"), "alice's art\n")
+    service.until("c.txt in changes", lambda: "c.txt" in changes())
+    bob("sync")
+    write(os.path.join(bob_wc, "c.txt"), "bob's second art\n")
+    bob("stage", "c.txt")
+    bob("commit", "Bob updates c.txt again")
+    bob("push")
+    service.notice("autosync held back: local edits to c.txt overlap remote changes")
+    status = {w["id"]: w for w in service.call("status")["workspaces"]}[ws]
+    if "c.txt" not in status["warning"] or not status["behind"]:
+        fail(f"the workspace shows {status}")
+    if read(os.path.join(into, "c.txt")) != "alice's art\n":
+        fail("autosync overwrote alice's edit")
+    step("autosync holds back over alice's overlapping edit, and says so")
 
 
 if __name__ == "__main__":

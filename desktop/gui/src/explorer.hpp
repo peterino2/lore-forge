@@ -17,15 +17,22 @@ class ExplorerHost {
     virtual void LoadRevision(const std::string &signature) = 0;
     virtual void LoadFileHistory(const std::string &path) = 0;
     virtual void LoadChanges() = 0;
+    virtual void LoadLocks() = 0;
     virtual void Refresh() = 0;
     virtual void Sync() = 0;
-    virtual void Submit(const std::string &message, const std::vector<std::string> &paths) = 0;
+    virtual void Submit(const std::string &message, const std::vector<std::string> &paths, bool keep_locks) = 0;
     virtual void SignIn() = 0;
+    virtual void Lock(const std::vector<std::string> &paths) = 0;
+    // `force` releases other people's locks too, which the server allows repository admins.
+    virtual void Unlock(const std::vector<std::string> &paths, bool force) = 0;
+    // autosync: "off", "interval" or "on_change".
+    virtual void SetAutosync(const std::string &autosync, uint64_t interval_s) = 0;
+    virtual void SetLockOnEdit(bool on) = 0;
 };
 
 class Explorer {
   public:
-    // "files", "graph", "tree" or "changes".
+    // "files", "graph", "tree", "changes" or "locks".
     void SetTab(const std::string &name);
     // The sidebar's branch list for `repo`.
     void DrawBranches(const model::Repo &repo);
@@ -35,7 +42,7 @@ class Explorer {
     void ClearMessage() { message_[0] = 0; }
 
   private:
-    enum class Tab { Files, Graph, Tree, Changes };
+    enum class Tab { Files, Graph, Tree, Changes, Locks };
 
     // One row of the revision graph: which lanes carry lines in and out, where the node sits.
     struct GraphRow {
@@ -47,7 +54,7 @@ class Explorer {
 
     void Layout(const model::Repo &repo);
     void DrawBar(const model::Workspace &ws, const model::Repo &repo, ExplorerHost &host, bool connected);
-    void DrawFiles(model::Repo &repo, ExplorerHost &host);
+    void DrawFiles(const model::Workspace &ws, model::Repo &repo, ExplorerHost &host);
     void DrawBreadcrumbs(const model::Workspace &ws);
     void DrawDirTree(model::Repo &repo, ExplorerHost &host, const std::string &dir, const std::string &name, int depth);
     void DrawFileList(model::Repo &repo, ExplorerHost &host);
@@ -56,6 +63,8 @@ class Explorer {
     void DrawRevisionDetails(model::Repo &repo, ExplorerHost &host);
     void DrawTree(model::Repo &repo, ExplorerHost &host);
     void DrawChanges(const model::Workspace &ws, model::Repo &repo, ExplorerHost &host, bool connected);
+    void DrawLocks(const model::Workspace &ws, model::Repo &repo, ExplorerHost &host, bool connected);
+    void DrawAutosync(const model::Workspace &ws, ExplorerHost &host, bool connected);
     void DrawRevisionLine(const model::Repo &repo, const model::Revision &rev, float x, float y, float right);
     void DrawChangeRow(const model::Change &change, float indent);
     void GoToFile(const std::string &path);
@@ -73,5 +82,9 @@ class Explorer {
     std::string selected_rev_;
     bool scroll_to_rev_ = false;
     std::set<std::string> open_dirs_, open_branches_, open_revisions_;
+    std::set<std::string> marked_;      // files chosen in the file list, for LOCK and UNLOCK
+    std::set<std::string> lock_marked_; // rows chosen in the LOCKS tab
+    bool keep_locks_ = false;
+    int interval_min_ = 5; // the autosync popup's minutes while it is open
     char message_[2048] = {};
 };

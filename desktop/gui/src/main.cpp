@@ -13,7 +13,7 @@
 //   --config-from FILE       with --test: the private service's desktop.toml; the test then
 //                            syncs the first workspace and waits for it and its explorer data
 //   --screenshot FILE        with --test: write the final frame as a PNG
-//   --tab files|graph|tree|changes   the explorer tab to open on
+//   --tab files|graph|tree|changes|locks   the explorer tab to open on
 //   forge-desktop --licenses print the licences of what is compiled in
 #define UHDK_ENABLE_OPENGL
 #include "uhdk.h"
@@ -141,10 +141,15 @@ class App : public ExplorerHost {
     void LoadRevision(const std::string &signature) override;
     void LoadFileHistory(const std::string &path) override;
     void LoadChanges() override;
+    void LoadLocks() override;
     void Refresh() override;
     void Sync() override;
-    void Submit(const std::string &message, const std::vector<std::string> &paths) override;
+    void Submit(const std::string &message, const std::vector<std::string> &paths, bool keep_locks) override;
     void SignIn() override;
+    void Lock(const std::vector<std::string> &paths) override;
+    void Unlock(const std::vector<std::string> &paths, bool force) override;
+    void SetAutosync(const std::string &autosync, uint64_t interval_s) override;
+    void SetLockOnEdit(bool on) override;
 
   private:
     bool Initialize();
@@ -162,6 +167,8 @@ class App : public ExplorerHost {
     void DrawSidebar();
     void DrawAdd();
     void DrawFooter();
+    void DrawNotices();
+    void Settings(const std::string &fields);
     const model::Workspace *SelectedWorkspace() const;
     model::Repo &RepoOf(const std::string &id) { return repos_[id]; }
     void Call(const std::string &method, const std::string &params, Handler handler = nullptr);
@@ -194,6 +201,7 @@ class App : public ExplorerHost {
     std::string liblore_, liblore_error_;
     std::vector<std::string> accounts_; // "alice at localhost:18081"
     std::string error_;
+    std::vector<std::string> notices_; // from the service, newest last
     std::map<uint64_t, Handler> pending_;
     std::vector<model::Workspace> workspaces_;
     std::map<std::string, model::Repo> repos_;
@@ -298,6 +306,12 @@ void App::UpdateTray() {
             syncing += w.state == "syncing";
         tooltip += syncing ? "syncing " + std::to_string(syncing) + "/" + std::to_string(workspaces_.size())
                            : std::to_string(workspaces_.size()) + " workspaces";
+        // Warnings and notices need the user; say the newest.
+        for (const auto &w : workspaces_)
+            if (!w.warning.empty())
+                tooltip += "\n" + w.name + ": " + w.warning;
+        if (!notices_.empty())
+            tooltip += "\n" + notices_.back();
     }
     bool sync_enabled = Connected() && !workspaces_.empty();
     if (tray_ && tooltip == tray_tooltip_ && sync_enabled == tray_sync_enabled_)
@@ -473,6 +487,85 @@ void App::LoadChanges() {
     });
 }
 
+void App::LoadLocks() {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w)
+        return;
+    std::string id = w->id;
+    model::Repo &repo = RepoOf(id);
+    repo.locks_state = model::Load::Loading;
+    unsigned generation = repo.generation;
+    Call("locks", "{\"workspace\":" + Q(id) + "}", [this, id, generation](const json::Value &result, const json::Value &error) {
+        model::Repo &repo = RepoOf(id);
+        if (repo.generation != generation) {
+            if (repo.locks_state == model::Load::Loading)
+                repo.locks_state = model::Load::None;
+            return;
+        }
+        if (error.is_object()) {
+            repo.locks_state = model::Load::Failed;
+            repo.locks_error = error["message"].str();
+            return;
+        }
+        repo.locks = model::ParseLocks(result["locks"]);
+        repo.locks_branch = result["branch"].str();
+        repo.locks_state = model::Load::Ready;
+    });
+}
+
+static std::string List(const std::vector<std::string> &paths) {
+    std::string list = "[";
+    for (size_t i = 0; i < paths.size(); ++i)
+        list += (i ? "," : "") + json::Quote(paths[i]);
+    return list + "]";
+}
+
+void App::Lock(const std::vector<std::string> &paths) {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w || paths.empty())
+        return;
+    std::string id = w->id;
+    Call("lock", "{\"workspace\":" + Q(id) + ",\"paths\":" + List(paths) + "}",
+         [this, id](const json::Value &, const json::Value &error) {
+             if (error.is_object())
+                 error_ = error["message"].str();
+             RepoOf(id).ResetLocks();
+         });
+}
+
+void App::Unlock(const std::vector<std::string> &paths, bool force) {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w || paths.empty())
+        return;
+    std::string id = w->id;
+    Call("unlock",
+         "{\"workspace\":" + Q(id) + ",\"paths\":" + List(paths) + ",\"force\":" + (force ? "true" : "false") + "}",
+         [this, id](const json::Value &, const json::Value &error) {
+             if (error.is_object())
+                 error_ = error["message"].str();
+             RepoOf(id).ResetLocks();
+         });
+}
+
+void App::Settings(const std::string &fields) {
+    const model::Workspace *w = SelectedWorkspace();
+    if (!w)
+        return;
+    Call("workspace_settings", "{\"workspace\":" + Q(w->id) + "," + fields + "}",
+         [this](const json::Value &, const json::Value &error) {
+             if (error.is_object())
+                 error_ = error["message"].str();
+         });
+}
+
+void App::SetAutosync(const std::string &autosync, uint64_t interval_s) {
+    Settings("\"autosync\":" + Q(autosync) + ",\"interval_s\":" + std::to_string(interval_s));
+}
+
+void App::SetLockOnEdit(bool on) {
+    Settings(std::string("\"lock_on_edit\":") + (on ? "true" : "false"));
+}
+
 void App::Refresh() {
     const model::Workspace *w = SelectedWorkspace();
     if (!w)
@@ -486,15 +579,16 @@ void App::Sync() {
         Call("sync_now", "{\"workspace\":" + Q(w->id) + "}");
 }
 
-void App::Submit(const std::string &message, const std::vector<std::string> &paths) {
+void App::Submit(const std::string &message, const std::vector<std::string> &paths, bool keep_locks) {
     const model::Workspace *w = SelectedWorkspace();
     if (!w)
         return;
-    std::string list = "[";
-    for (size_t i = 0; i < paths.size(); ++i)
-        list += (i ? "," : "") + Q(paths[i]);
-    list += "]";
-    Call("submit", "{\"workspace\":" + Q(w->id) + ",\"message\":" + Q(message) + ",\"paths\":" + list + "}");
+    Call("submit", "{\"workspace\":" + Q(w->id) + ",\"message\":" + Q(message) + ",\"paths\":" + List(paths) +
+                       ",\"keep_locks\":" + (keep_locks ? "true" : "false") + "}",
+         [this](const json::Value &, const json::Value &error) {
+             if (error.is_object())
+                 error_ = error["message"].str();
+         });
 }
 
 void App::SignIn() {
@@ -658,14 +752,25 @@ void App::HandleMessage(const json::Value &message) {
                     }
                     if (done || w.activity.phase == "failed")
                         RepoOf(w.id).Reset();
+                    // The test's sync only brings the workspace up to date; one Lore refuses (local
+                    // edits overlapping remote ones, say) leaves a state still worth drawing.
                     if (test_ && w.activity.kind == "sync" && (done || w.activity.phase == "failed")) {
                         test_sync_done_ = true;
-                        if (!done) {
-                            std::fprintf(stderr, "forge-desktop: --test: sync failed: %s\n", w.activity.message.c_str());
-                            test_failed_ = true;
-                        }
+                        if (!done)
+                            std::fprintf(stderr, "forge-desktop: --test: sync failed, going on: %s\n",
+                                         w.activity.message.c_str());
                     }
                 }
+        } else if (method == "locks") {
+            RepoOf(params["workspace"].str()).ResetLocks();
+        } else if (method == "notice") {
+            std::string where;
+            for (const auto &w : workspaces_)
+                if (w.id == params["workspace"].str())
+                    where = w.name + ": ";
+            notices_.push_back(where + params["message"].str());
+            if (notices_.size() > 4)
+                notices_.erase(notices_.begin());
         } else if (method == "login") {
             login_.remote = params["remote"].str();
             login_.phase = params["phase"].str();
@@ -980,6 +1085,24 @@ void App::DrawAdd() {
     ImGui::PopStyleColor();
 }
 
+// Notices from the service, such as someone locking a file edited here, until dismissed.
+void App::DrawNotices() {
+    for (size_t i = 0; i < notices_.size(); ++i) {
+        ImGui::PushID(int(i));
+        bool dismiss = theme::Button("X");
+        ImGui::SameLine(0, 12);
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::kSpark);
+        ImGui::TextWrapped("%s", notices_[i].c_str());
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+        if (dismiss) {
+            notices_.erase(notices_.begin() + long(i));
+            break;
+        }
+    }
+}
+
 void App::DrawFooter() {
     theme::Rule();
     std::vector<const char *> buttons;
@@ -1053,6 +1176,7 @@ void App::Draw(const uhdk_window_metrics &metrics) {
         ImGui::TextWrapped("%s", error_.c_str());
         ImGui::PopStyleColor();
     }
+    DrawNotices();
 
     // The footer: a rule, then one row of buttons with their shadow.
     const ImGuiStyle &style = ImGui::GetStyle();
@@ -1113,6 +1237,8 @@ void App::TestStep() {
             ready = ready && repo.changes_state == model::Load::Ready;
         } else if (test_tab_ == "graph" || test_tab_ == "tree") {
             ready = ready && repo.revisions_loading.empty();
+        } else if (test_tab_ == "locks") {
+            ready = ready && repo.locks_state == model::Load::Ready;
         }
     }
     if (!ready) {
@@ -1247,7 +1373,7 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "Usage: forge-desktop [--hidden] [--service PATH] [--liblore=PATH]\n"
                                  "       forge-desktop --licenses\n"
                                  "       forge-desktop --test [--service PATH] [--liblore=PATH] [--config-from FILE]\n"
-                                 "                         [--screenshot FILE] [--tab files|graph|tree|changes]\n");
+                                 "                         [--screenshot FILE] [--tab files|graph|tree|changes|locks]\n");
             return 2;
         }
     }

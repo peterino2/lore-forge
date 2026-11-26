@@ -24,15 +24,25 @@ struct Activity {
 struct Workspace {
     std::string id, name, path, remote, state, autosync;
     std::string branch, signature, error;
-    uint64_t revision = 0, changes = 0;
-    bool ahead = false, behind = false, online = false, signed_in = false;
+    std::string warning; // why autosync is holding back
+    uint64_t revision = 0, changes = 0, interval_s = 300;
+    bool ahead = false, behind = false, online = false, signed_in = false, lock_on_edit = false;
     Activity activity;
 };
 
 struct Change {
     std::string path, from;
+    std::string lock; // who holds the file's lock; empty when nobody does
     Action action = Action::Modify;
-    bool staged = false, conflict = false;
+    bool staged = false, conflict = false, lock_mine = false;
+    // Locked by someone else: SUBMIT leaves it out.
+    bool Blocked() const { return !lock.empty() && !lock_mine; }
+};
+
+struct Lock {
+    std::string path, owner, owner_id;
+    bool mine = false;
+    uint64_t locked_at_ms = 0;
 };
 
 struct Branch {
@@ -81,7 +91,14 @@ struct Repo {
     std::vector<Change> changes;
     std::set<std::string> unchecked; // changes left out of the next submit
 
+    Load locks_state = Load::None;
+    std::string locks_branch, locks_error;
+    std::vector<Lock> locks; // yours first
+
     void Reset(); // everything but revision_changes
+    // After someone locks or unlocks: what shows locks is read again.
+    void ResetLocks();
+    const Lock *FindLock(const std::string &path) const;
     const Revision *FindRevision(const std::string &signature) const;
     const Branch *FindBranch(const std::string &id) const;
     const Branch *CurrentBranch() const;
@@ -93,6 +110,7 @@ std::vector<Change> ParseChanges(const json::Value &list);
 std::vector<Branch> ParseBranches(const json::Value &list);
 std::vector<Revision> ParseRevisions(const json::Value &list);
 std::vector<FileEntry> ParseEntries(const json::Value &list);
+std::vector<Lock> ParseLocks(const json::Value &list);
 
 // "a3f9c21": the first seven hex digits of a signature.
 std::string Short(const std::string &signature);

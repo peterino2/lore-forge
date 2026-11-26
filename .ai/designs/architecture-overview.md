@@ -111,6 +111,7 @@ never needs Zig. See [desktop-client.md](desktop-client.md).
 | Lore binaries | The official release pinned with SHA-256 in `lore.lock`, fetched into `.lore/`; `scripts/start.sh` runs a whole deployment from `run/` | Owner, 2026-11-25 |
 | Desktop client | A per-user client service (Rust, liblore) with a C++ Dear ImGui tray GUI (pixel-art look) on vendored UHDK and a later Rust TUI as frontends, in `desktop/` | Owner, 2026-11-25; details in [desktop-client.md](desktop-client.md) |
 | Desktop SYNC and SUBMIT | SYNC pulls and keeps local edits; SUBMIT commits and pushes the files checked in CHANGES, all by default | Owner, 2026-11-25; details in [desktop-client.md](desktop-client.md) |
+| Desktop autosync and locks | Autosync only pulls, and warns and refuses rather than overwrite overlapping local edits; the GUI locks and unlocks files, SUBMIT releases your locks, and the service refuses submits of files others hold (Lore itself does not enforce locks) | Owner, 2026-11-26; details in [desktop-client.md](desktop-client.md) |
 | Audience | A self-hosted instance for one studio or community | Assumed; owner had no preference |
 | Per-repo tokens | Use Lore's per-repository token mode from the start | Recommended, not explicitly confirmed |
 | Identity in Lore history | A stable internal user ID, with names resolved through lore-forge | Owner, 2026-11-25 |
@@ -156,8 +157,9 @@ never needs Zig. See [desktop-client.md](desktop-client.md).
    management.
 
 The desktop client has its own milestones, in [desktop-client.md](desktop-client.md).
-Milestones 1 (the GUI and tray shell) and 2 (liblore in the service: real workspaces, sign-in
-through the forge, clone, submit and sync) are done on macOS.
+Milestones 1 (the GUI and tray shell), 2 (liblore in the service: real workspaces, sign-in
+through the forge, clone, submit and sync) and 3 (file locking, autosync and notifications) are
+done on macOS.
 
 ## Things to keep in mind
 

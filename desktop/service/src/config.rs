@@ -7,6 +7,10 @@
 //! path = "/Users/me/lore/my-game"
 //! remote = "lore://localhost:41337/me/my-game"   # read from the working copy when empty
 //! autosync = "off"            # off, interval or on_change
+//! interval_s = 300            # seconds between autosyncs
+//! lock_on_edit = false        # lock binary files when first edited
+//! binary = ["fbx"]            # extensions that count as binary whatever their content
+//! text = ["svg"]              # extensions that never do
 //! ```
 
 use std::path::Path;
@@ -31,6 +35,38 @@ pub struct WorkspaceConfig {
     pub remote: String,
     #[serde(default)]
     pub autosync: Autosync,
+    #[serde(default = "default_interval", skip_serializing_if = "is_default_interval")]
+    pub interval_s: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lock_on_edit: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub binary: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text: Vec<String>,
+}
+
+fn default_interval() -> u64 {
+    forge_protocol::DEFAULT_INTERVAL_S
+}
+
+fn is_default_interval(value: &u64) -> bool {
+    *value == forge_protocol::DEFAULT_INTERVAL_S
+}
+
+impl WorkspaceConfig {
+    /// A workspace with the default policies.
+    pub fn new(name: String, path: String, remote: String) -> WorkspaceConfig {
+        WorkspaceConfig {
+            name,
+            path,
+            remote,
+            autosync: Autosync::Off,
+            interval_s: default_interval(),
+            lock_on_edit: false,
+            binary: Vec::new(),
+            text: Vec::new(),
+        }
+    }
 }
 
 impl Config {
@@ -100,12 +136,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub/desktop.toml");
         let config = Config {
-            workspaces: vec![WorkspaceConfig {
-                name: "game".into(),
-                path: "/w/game".into(),
-                remote: String::new(),
-                autosync: Autosync::Off,
-            }],
+            workspaces: vec![WorkspaceConfig::new("game".into(), "/w/game".into(), String::new())],
         };
         config.save(&path).unwrap();
         let loaded = Config::load(&path).unwrap();

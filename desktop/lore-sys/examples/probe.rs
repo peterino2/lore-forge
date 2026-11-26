@@ -4,7 +4,9 @@
 //!
 //! Operations: status, scan, branches, history, info <rev>, diff <from> <to>, locks, files <path>,
 //! repos <remote>, users <id>, logins, clone <url>, sync, login <remote>, stage <path>,
-//! commit <message>, push.
+//! commit <message>, push, lock <path> [branch], unlock <path> [branch] [owner id],
+//! lockstatus <path> [branch], watch (notifications until killed), watchfor <seconds>
+//! (subscribes, then unsubscribes from another thread).
 
 use lore_sys::Globals;
 use lore_sys::Lore;
@@ -17,6 +19,7 @@ fn main() {
     let globals = Globals { repository_path: args.get(1).cloned().unwrap_or_default(), ..Globals::default() };
     let a = args.get(2).cloned().unwrap_or_default();
     let b = args.get(3).cloned().unwrap_or_default();
+    let c = args.get(4).cloned().unwrap_or_default();
     let print = |event| println!("{event:?}");
     let result = match op {
         "status" => lore.repository_status(&globals, false, print),
@@ -35,6 +38,23 @@ fn main() {
         "stage" => lore.file_stage(&globals, std::slice::from_ref(&a), print),
         "commit" => lore.revision_commit(&globals, &a, print),
         "push" => lore.branch_push(&globals, print),
+        "lock" => lore.lock_file_acquire(&globals, std::slice::from_ref(&a), &b, print),
+        "unlock" => lore.lock_file_release(&globals, std::slice::from_ref(&a), &b, "", &c, print),
+        "lockstatus" => lore.lock_file_status(&globals, std::slice::from_ref(&a), &b, print),
+        "watch" => lore.notification_subscribe(&globals, |event| {
+            println!("{event:?}");
+            use std::io::Write;
+            std::io::stdout().flush().unwrap();
+        }),
+        "watchfor" => std::thread::scope(|scope| {
+            let watcher = scope.spawn(|| lore.notification_subscribe(&globals, |event| println!("watch: {event:?}")));
+            std::thread::sleep(std::time::Duration::from_secs(a.parse().unwrap()));
+            println!("unsubscribe: {:?}", lore.notification_unsubscribe(&globals, print));
+            let started = std::time::Instant::now();
+            let ended = watcher.join().unwrap();
+            println!("subscribe ended after {:?}: {ended:?}", started.elapsed());
+            Ok(())
+        }),
         "login" => lore.auth_login_interactive(&globals, &a, true, print),
         other => panic!("unknown operation {other}"),
     };

@@ -54,7 +54,12 @@ fn main() -> ExitCode {
     let service = Service::new(config, paths.config_file(), liblore);
     // The service starts its Lore work once it holds the socket, not in a copy about to exit.
     let result = runtime.block_on(listen::run(Arc::clone(&service), &paths));
-    // Let liblore calls in flight finish, then drop the library, which flushes its stores.
+    // End the notification subscriptions, let liblore calls in flight finish, then drop the
+    // library, which flushes its stores.
+    {
+        let _entered = runtime.enter();
+        service.stop_watching();
+    }
     runtime.shutdown_timeout(Duration::from_secs(10));
     drop(service);
     match result {
