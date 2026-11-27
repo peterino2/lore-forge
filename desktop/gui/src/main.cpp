@@ -861,6 +861,8 @@ void App::HandleIncoming() {
             greeted_ = false;
             break;
         case ServiceClient::Incoming::Kind::Disconnected:
+            if (incoming.detail != "connection closed")
+                error_ = "lost the service: " + incoming.detail;
             greeted_ = false;
             have_status_ = false;
             pending_.clear();

@@ -81,6 +81,8 @@ class ServiceClient {
     std::atomic<bool> restart_requested_{false};
 
     mutable std::mutex mutex_;
+    // Set by the reading thread when it gives up on the connection, for the disconnect.
+    std::string closed_because_;
     std::string detail_;
     std::deque<std::string> outgoing_;
     std::vector<Incoming> incoming_;

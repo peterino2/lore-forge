@@ -22,7 +22,9 @@ constexpr int kStartWaitMs = 5000;
 // How often to retry while unavailable, and to try starting it again.
 constexpr int kRetryMs = 2000;
 constexpr int kRespawnMs = 15000;
-constexpr size_t kMaxLine = 1u << 20;
+// The longest message taken from the service. A workspace's change list runs to about 190
+// bytes a file, so this holds over a million changed files.
+constexpr size_t kMaxLine = size_t(256) << 20;
 
 int64_t NowMs() {
     using namespace std::chrono;
@@ -139,6 +141,7 @@ void ServiceClient::Run() {
         if (Connect()) {
             SetState(State::Connected);
             Push({Incoming::Kind::Connected, {}, {}});
+            closed_because_.clear();
             Serve();
             Close();
             if (stop_)
@@ -147,8 +150,9 @@ void ServiceClient::Run() {
                 std::lock_guard<std::mutex> lock(mutex_);
                 outgoing_.clear();
             }
-            SetState(State::Connecting, "connection closed");
-            Push({Incoming::Kind::Disconnected, {}, "connection closed"});
+            std::string why = closed_because_.empty() ? "connection closed" : closed_because_;
+            SetState(State::Connecting, why);
+            Push({Incoming::Kind::Disconnected, {}, why});
             if (!SleepUnlessStopped(300))
                 break;
             continue;
@@ -275,8 +279,10 @@ void ServiceClient::Serve() {
                     Push({Incoming::Kind::Message, std::move(message), {}});
                 buffer.erase(0, newline + 1);
             }
-            if (buffer.size() > kMaxLine)
+            if (buffer.size() > kMaxLine) {
+                closed_because_ = "a message from the service was over " + std::to_string(kMaxLine >> 20) + " MiB";
                 break;
+            }
         } else if (which == WAIT_OBJECT_0 + 1) {
             std::deque<std::string> lines;
             {
@@ -404,8 +410,10 @@ void ServiceClient::Serve() {
                     Push({Incoming::Kind::Message, std::move(message), {}});
                 buffer.erase(0, newline + 1);
             }
-            if (buffer.size() > kMaxLine)
+            if (buffer.size() > kMaxLine) {
+                closed_because_ = "a message from the service was over " + std::to_string(kMaxLine >> 20) + " MiB";
                 return;
+            }
         }
     }
 }

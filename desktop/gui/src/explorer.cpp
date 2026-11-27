@@ -906,14 +906,16 @@ void Explorer::DrawChanges(const model::Workspace &ws, model::Repo &repo, Explor
         host.LoadChanges();
     ImGui::SameLine(0, 12);
     // Files someone else has locked stay out of the submit whatever is chosen.
+    // Counted every frame over what may be tens of thousands of changes: no copies here.
     int checked = 0, blocked = 0;
-    std::vector<std::string> to_lock;
+    bool lockable = false;
+    auto can_lock = [](const model::Change &c) { return c.lock.empty() && c.action != model::Action::Delete; };
+    const bool none_unchecked = repo.unchecked.empty();
     for (const auto &c : repo.changes) {
-        bool on = !repo.unchecked.count(c.path) && !c.Blocked();
+        bool on = !c.Blocked() && (none_unchecked || !repo.unchecked.count(c.path));
         checked += on;
         blocked += c.Blocked();
-        if (on && c.lock.empty() && c.action != model::Action::Delete)
-            to_lock.push_back(c.path);
+        lockable = lockable || (on && can_lock(c));
     }
     if (theme::Button("ALL", !repo.changes.empty()))
         repo.unchecked.clear();
@@ -922,8 +924,13 @@ void Explorer::DrawChanges(const model::Workspace &ws, model::Repo &repo, Explor
         for (const auto &c : repo.changes)
             repo.unchecked.insert(c.path);
     ImGui::SameLine(0, 12);
-    if (theme::Button("LOCK", connected && !busy && ws.signed_in && !to_lock.empty()))
+    if (theme::Button("LOCK", connected && !busy && ws.signed_in && lockable)) {
+        std::vector<std::string> to_lock;
+        for (const auto &c : repo.changes)
+            if (!c.Blocked() && !repo.unchecked.count(c.path) && can_lock(c))
+                to_lock.push_back(c.path);
         host.Lock(to_lock);
+    }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("lock the chosen files nobody holds yet");
     ImGui::SameLine(0, 16);
@@ -943,7 +950,12 @@ void Explorer::DrawChanges(const model::Workspace &ws, model::Repo &repo, Explor
         Note("scanning");
     else if (repo.changes.empty())
         Note(ws.ahead ? "nothing changed here; unpushed revisions remain" : "nothing changed here");
-    for (const auto &c : repo.changes) {
+    // Only the rows in view are drawn: a first import lists every file in the tree.
+    ImGuiListClipper clipper;
+    clipper.Begin(int(repo.changes.size()), kRowH);
+    while (clipper.Step())
+    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+        const model::Change &c = repo.changes[size_t(i)];
         ImGui::PushID(c.path.c_str());
         bool on = !repo.unchecked.count(c.path) && !c.Blocked();
         if (theme::Row("change", false, kRowH) && !c.Blocked()) {

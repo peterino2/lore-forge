@@ -77,8 +77,9 @@ mod watch;
 
 use watch::Watches;
 
-/// The longest message accepted from a frontend.
-const MAX_LINE: u64 = 1 << 20;
+/// The longest message accepted from a frontend. SUBMIT names every chosen file, about 60 bytes
+/// each, so this takes over a million.
+const MAX_LINE: u64 = 64 << 20;
 /// How many branches `history` reads, and revisions per branch by default.
 const MAX_BRANCHES: usize = 12;
 const DEFAULT_HISTORY: u32 = 50;
@@ -680,7 +681,13 @@ impl Service {
                 match synced {
                     Ok(()) => Ok(Ok(outcome)),
                     Err(error) if lore::is_overlap(&error) => Ok(Err(lore::describe("sync", &error))),
-                    Err(error) => Err(lore_failure("sync", error)),
+                    // Lore refuses to sync a branch that has no revision here or on the remote, as
+                    // a new repository's has until its first push, with "No remote configured".
+                    // There is nothing to sync, which is not an error.
+                    Err(error) => match lore::status(lore, &path, false) {
+                        Ok(position) if position.status.local_number == 0 && position.status.remote_number == 0 => Ok(Ok(None)),
+                        _ => Err(lore_failure("sync", error)),
+                    },
                 }
             })
             .await;
@@ -727,10 +734,11 @@ impl Service {
                     if !paths.is_empty() {
                         // Leave staged only what was chosen.
                         let position = lore::status(lore, &path, true).map_err(|error| lore_failure("status", error))?;
+                        let chosen: std::collections::HashSet<&String> = paths.iter().collect();
                         let unwanted: Vec<String> = position
                             .files
                             .iter()
-                            .filter(|file| file.staged && !paths.contains(&file.path))
+                            .filter(|file| file.staged && !chosen.contains(&file.path))
                             .map(|file| file.path.clone())
                             .collect();
                         if !unwanted.is_empty() {
