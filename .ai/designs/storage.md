@@ -49,12 +49,14 @@ deployments already started from `run/` keep their data.
 
 ## Secrets
 
-One 32-byte key, supplied through the environment, encrypts:
+One 32-byte key, supplied through the environment (`LORE_FORGE_SECRET_KEY`), a file
+(`LORE_FORGE_SECRET_KEY_FILE`) or the systemd credential `secret-key`, encrypts:
 
 - provider client secrets (GitHub, Discord, Google);
 - lore-forge's private token signing keys.
 
-The key is not stored in the data directory. `scripts/start.sh` keeps it in `run/secret.key`
+The key is not stored in the data directory. A deployment from `deploy/` keeps it in
+`/etc/lore-forge/secret.key` (root only). `scripts/start.sh` keeps it in `run/secret.key`
 (mode 600), next to the data directory `run/forge-data/` rather than inside it, and tells the
 operator to back it up separately. As in piki, losing it means provider secrets must
 be re-entered; here it also means new signing keys, which invalidates outstanding tokens and
@@ -113,9 +115,20 @@ statuses. Full-text search can use SQLite's FTS5.
 
 ## Backups
 
-- Back up the main database and the encryption key (stored separately).
+Built (2026-11-26); see [deployment.md](deployment.md) and `deploy/README.md`.
+
+- `lore-forge backup-database <file>` writes a consistent copy of the main database with
+  `VACUUM INTO` while lore-forge runs. It opens the database read-only and without
+  migrations, so running it as root leaves no files the service cannot open. The copy is
+  integrity-checked before the command returns.
+- `scripts/backup.sh` takes the database and `loreserver`'s store at the same moment. It
+  copies the store live, stops `loreserver`, copies again with the database, then restarts
+  `loreserver`. Backups are timestamped directories, hard-linked to the previous one.
+- `scripts/restore.sh` puts one back, moving what it replaces aside.
+- The encryption key is never in a backup; it is kept separately.
 - The render cache does not need backing up.
-- Repository data is backed up through `loreserver`'s own storage.
+- Verified by `scripts/e2e-lore.sh`: a revision pushed just before the backup is restored, and
+  one pushed after it is not.
 
 ## Open questions
 

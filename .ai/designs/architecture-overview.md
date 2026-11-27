@@ -1,7 +1,8 @@
 # Architecture overview
 
-Status: phase 1 walking skeleton built and verified against a real `loreserver`. Last updated
-2026-11-25.
+Status: phase 1 walking skeleton built and verified against a real `loreserver`; a first
+production deployment (Linux, systemd, Caddy, TLS, backups) is written but not yet run on
+Linux. Last updated 2026-11-26.
 
 ## What lore-forge is
 
@@ -112,6 +113,7 @@ never needs Zig. See [desktop-client.md](desktop-client.md).
 | Desktop client | A per-user client service (Rust, liblore) with a C++ Dear ImGui tray GUI (pixel-art look) on vendored UHDK and a later Rust TUI as frontends, in `desktop/` | Owner, 2026-11-25; details in [desktop-client.md](desktop-client.md) |
 | Desktop SYNC and SUBMIT | SYNC pulls and keeps local edits; SUBMIT commits and pushes the files checked in CHANGES, all by default | Owner, 2026-11-25; details in [desktop-client.md](desktop-client.md) |
 | Desktop autosync and locks | Autosync only pulls, and warns and refuses rather than overwrite overlapping local edits; the GUI locks and unlocks files, SUBMIT releases your locks, and the service refuses submits of files others hold (Lore itself does not enforce locks) | Owner, 2026-11-26; details in [desktop-client.md](desktop-client.md) |
+| Production deployment | One Linux host with systemd; one public hostname and Let's Encrypt certificate shared by Caddy (forge) and `loreserver` (QUIC and gRPC over TLS); nightly backups that stop `loreserver` for seconds | Owner, 2026-11-26; details in [deployment.md](deployment.md) |
 | Audience | A self-hosted instance for one studio or community | Assumed; owner had no preference |
 | Per-repo tokens | Use Lore's per-repository token mode from the start | Recommended, not explicitly confirmed |
 | Identity in Lore history | A stable internal user ID, with names resolved through lore-forge | Owner, 2026-11-25 |
@@ -155,6 +157,9 @@ never needs Zig. See [desktop-client.md](desktop-client.md).
 4. **Integrations.** Webhooks, Discord notifications, CI status checks, API tokens for CI.
 5. **Game-development specifics.** Asset previews (textures, `.uasset` thumbnails), lock
    management.
+
+Deployment is not a phase of its own: [deployment.md](deployment.md) records the production
+shape and what about it is verified.
 
 The desktop client has its own milestones, in [desktop-client.md](desktop-client.md).
 Milestones 1 (the GUI and tray shell), 2 (liblore in the service: real workspaces, sign-in

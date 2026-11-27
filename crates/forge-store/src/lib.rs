@@ -26,6 +26,8 @@ pub enum StoreError {
     Open(#[source] sqlx::Error),
     #[error("applying migrations: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
+    #[error("backing up the database: {0}")]
+    Backup(#[source] sqlx::Error),
 }
 
 /// The lore-forge database.
@@ -64,6 +66,37 @@ impl Store {
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+}
+
+/// Writes a consistent copy of the database in `data_dir` to `to`, which must not exist,
+/// while lore-forge keeps running. The copy is a plain database file that can replace
+/// [`DATABASE_FILE`] in a data directory, and is checked before this returns.
+///
+/// The database is opened read-only and without migrations, so a backup run as another user
+/// (root, from a timer) neither changes it nor leaves files the service cannot open.
+pub async fn backup_database(data_dir: &Path, to: &Path) -> Result<(), StoreError> {
+    let read_only = |path: &Path| {
+        SqliteConnectOptions::from_str("sqlite:").map(|options| options.filename(path).read_only(true))
+    };
+    let source = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(read_only(&data_dir.join(DATABASE_FILE)).map_err(StoreError::Backup)?)
+        .await
+        .map_err(StoreError::Backup)?;
+    let vacuum = sqlx::query("VACUUM INTO ?").bind(to.to_string_lossy().into_owned()).execute(&source).await;
+    source.close().await;
+    vacuum.map_err(StoreError::Backup)?;
+    let copy = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(read_only(to).map_err(StoreError::Backup)?)
+        .await
+        .map_err(StoreError::Backup)?;
+    let check: Result<(String,), _> = sqlx::query_as("PRAGMA integrity_check").fetch_one(&copy).await;
+    copy.close().await;
+    match check.map_err(StoreError::Backup)? {
+        (ok,) if ok == "ok" => Ok(()),
+        (problem,) => Err(StoreError::Backup(sqlx::Error::Protocol(format!("the copy fails its integrity check: {problem}")))),
     }
 }
 
@@ -148,6 +181,13 @@ pub mod testing {
         let store = Store::open(dir.path()).await.expect("open test store");
         TestStore { store, _dir: dir }
     }
+
+    impl TestStore {
+        /// The temporary directory the database lives in.
+        pub fn dir(&self) -> &std::path::Path {
+            self._dir.path()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -164,5 +204,23 @@ mod tests {
         for expected in ["users", "repos", "grants", "signing_keys", "cli_logins"] {
             assert!(names.iter().any(|name| name == expected), "{expected} missing");
         }
+    }
+
+    #[tokio::test]
+    async fn backup_is_a_database_that_opens_with_the_same_rows() {
+        let store = super::testing::store().await;
+        super::set_setting(store.pool(), "signup", "invite").await.unwrap();
+        let restored = store.dir().join("restored");
+        std::fs::create_dir(&restored).unwrap();
+        let copy = restored.join(super::DATABASE_FILE);
+        super::backup_database(store.dir(), &copy).await.unwrap();
+        assert!(super::backup_database(store.dir(), &copy).await.is_err(), "overwrote a backup");
+        let missing = store.dir().join("missing");
+        assert!(super::backup_database(&missing, &missing.join("copy")).await.is_err(), "backed up nothing");
+        assert!(!missing.exists(), "made a data directory");
+
+        super::set_setting(store.pool(), "signup", "open").await.unwrap();
+        let copy = super::Store::open(&restored).await.unwrap();
+        assert_eq!(super::setting(copy.pool(), "signup").await.unwrap().as_deref(), Some("invite"));
     }
 }

@@ -1,0 +1,8 @@
+[Unit]
+Description=Hand Caddy's renewed certificate to loreserver
+
+[Service]
+Type=oneshot
+# loreserver reads its certificate at startup, and its start copies the new one. A restart
+# releases every file lock, which Lore keeps in memory; renewals come about every 60 days.
+ExecStart=/bin/systemctl try-restart loreserver.service

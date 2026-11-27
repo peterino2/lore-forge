@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch Caddy's certificate for lore-forge's host
+
+[Path]
+# deploy/install.sh fills in the path from CADDY_CERTIFICATES and LORE_FORGE_HOST.
+PathChanged=@CERT@
+Unit=lore-forge-certs.service
+
+[Install]
+WantedBy=multi-user.target

@@ -43,7 +43,8 @@ async fn build(provider_base: Option<&str>, lore: forge_lore::reader::Lore) -> A
     if let Some(base) = provider_base {
         oauth = oauth.with_test_base(base);
     }
-    App { router: super::router(super::AppState::new(pool, issuer, oauth, lore)), store }
+    let remote = super::default_lore_remote(&issuer.config().lore_url);
+    App { router: super::router(super::AppState::new(pool, issuer, oauth, lore, remote)), store }
 }
 
 struct Reply {
@@ -638,4 +639,13 @@ async fn the_browser_reports_an_unreachable_lore_server() {
     let reply = app.get("/alice/game", &owner).await;
     assert_eq!(reply.status, StatusCode::BAD_GATEWAY);
     assert!(reply.body.contains("Could not read the repository from the Lore server"), "{}", reply.body);
+}
+
+#[test]
+fn lore_remote_checks_certificates_except_on_loopback() {
+    use super::default_lore_remote as remote;
+    assert_eq!(remote("https://lore.example.com"), "lores://lore.example.com");
+    assert_eq!(remote("https://lore.example.com:41337"), "lores://lore.example.com:41337");
+    assert_eq!(remote("https://localhost"), "lore://localhost");
+    assert_eq!(remote("https://127.0.0.1:42337"), "lore://127.0.0.1:42337");
 }

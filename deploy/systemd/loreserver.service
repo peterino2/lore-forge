@@ -1,0 +1,54 @@
+[Unit]
+Description=loreserver (Lore), trusting lore-forge
+Documentation=file:///opt/lore-forge/README.md
+# loreserver fetches lore-forge's signing keys at startup, through Caddy at the public URL. It
+# only wants lore-forge, so restarting lore-forge for an upgrade leaves loreserver, and the
+# file locks it holds in memory, alone.
+After=network-online.target lore-forge.service caddy.service
+Wants=network-online.target lore-forge.service
+# Until Caddy has its first certificate, starting fails; keep retrying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=loreserver
+Group=loreserver
+EnvironmentFile=/etc/lore-forge/lore-forge.env
+RuntimeDirectory=loreserver
+StateDirectory=loreserver
+StateDirectoryMode=0700
+UMask=0077
+# Copy Caddy's certificate (as root), then write the configuration that trusts lore-forge.
+ExecStartPre=+/opt/lore-forge/bin/lore-forge-certs
+ExecStartPre=/opt/lore-forge/bin/lore-forge loreserver-config \
+  --store /var/lib/loreserver/store \
+  --tls-cert /etc/loreserver/tls/cert.pem --tls-key /etc/loreserver/tls/key.pem \
+  --output /run/loreserver/forge.toml
+ExecStart=/opt/lore-forge/bin/loreserver --config /run/loreserver --env forge
+Restart=on-failure
+RestartSec=10
+# loreserver waits 5 s for connections and 25 s for its runtime after a stop signal.
+TimeoutStopSec=45
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

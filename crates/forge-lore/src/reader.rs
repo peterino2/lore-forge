@@ -18,6 +18,7 @@ use tokio_stream::StreamExt;
 use tonic::Request;
 use tonic::metadata::MetadataValue;
 use tonic::transport::Channel;
+use tonic::transport::ClientTlsConfig;
 use tonic::transport::Endpoint;
 
 use crate::proto::lore::model::v1 as model;
@@ -66,11 +67,18 @@ pub struct Lore {
 }
 
 impl Lore {
-    /// `grpc_url` is the public gRPC endpoint (`http://host:41337`), `content_url` the HTTP
-    /// endpoint (`http://host:41339`). Nothing connects until the first read.
+    /// `grpc_url` is the public gRPC endpoint (`http://host:41337`, or `https://` when it has a
+    /// certificate), `content_url` the HTTP endpoint (`http://127.0.0.1:41339`). Nothing
+    /// connects until the first read.
     pub fn new(grpc_url: &str, content_url: &str) -> Result<Self, String> {
-        let channel = Endpoint::from_shared(grpc_url.to_owned())
-            .map_err(|error| format!("{grpc_url}: {error}"))?
+        let mut endpoint = Endpoint::from_shared(grpc_url.to_owned()).map_err(|error| format!("{grpc_url}: {error}"))?;
+        if endpoint.uri().scheme_str() == Some("https") {
+            // The system's roots, or the file `SSL_CERT_FILE` names, as for Lore's own clients.
+            endpoint = endpoint
+                .tls_config(ClientTlsConfig::new().with_native_roots())
+                .map_err(|error| format!("{grpc_url}: {error}"))?;
+        }
+        let channel = endpoint
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(30))
             .connect_lazy();

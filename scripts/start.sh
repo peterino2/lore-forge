@@ -42,11 +42,14 @@ LISTEN=127.0.0.1:8080
 # host Lore clients connect to.
 LORE_URL=https://localhost
 
-# How people address the Lore server from the CLI, for the instructions printed at start.
+# How people address the Lore server from the CLI, shown on the forge's pages. lore:// skips
+# certificate checks and sends tokens over plaintext gRPC, so use it only on this machine;
+# with a certificate below, use lores://<its host>:41337.
 LORE_REMOTE=lore://localhost:41337
 
-# TLS certificate and key for loreserver's QUIC endpoint. Empty: loreserver generates a
-# self-signed certificate for localhost on every start, which is fine only locally.
+# TLS certificate and key for loreserver's QUIC and gRPC endpoints. Empty: QUIC uses a
+# self-signed certificate made on every start and gRPC is plaintext, fine only locally. For a
+# real deployment on Linux, see deploy/README.md instead of this script.
 LORE_TLS_CERT=
 LORE_TLS_KEY=
 EOF
@@ -73,6 +76,14 @@ export LORE_FORGE_SECRET_KEY="$(cat "$RUN/secret.key")"
 export LORE_FORGE_PUBLIC_URL="$PUBLIC_URL"
 export LORE_FORGE_LORE_URL="$LORE_URL"
 export LORE_FORGE_DATA_DIR="$RUN/forge-data"
+export LORE_FORGE_LORE_REMOTE="$LORE_REMOTE"
+TLS_ARGS=()
+if [ -n "${LORE_TLS_CERT:-}" ]; then
+  TLS_ARGS=(--tls-cert "$LORE_TLS_CERT" --tls-key "${LORE_TLS_KEY:?set LORE_TLS_KEY beside LORE_TLS_CERT}")
+  # With a certificate gRPC is TLS too, reached by the name the certificate is for.
+  REMOTE_HOST="${LORE_REMOTE#*://}"
+  export LORE_FORGE_LORE_GRPC_URL="https://${REMOTE_HOST%%/*}"
+fi
 
 FORGE_PID=""
 LORE_PID=""
@@ -97,40 +108,18 @@ curl -fsS "http://$LISTEN/.well-known/openid-configuration" >/dev/null 2>&1 || d
 # loreserver fetches lore-forge's keys at startup, so its configuration is written and it is
 # started only once lore-forge answers.
 mkdir -p "$RUN/lore-config"
-{
-  "$FORGE" loreserver-config
-  cat <<EOF
-
-[immutable_store.local]
-path = "$RUN/lore-store"
-
-[mutable_store.local]
-path = "$RUN/lore-store"
-
-[telemetry.logger]
-format = "text"
-EOF
-  if [ -n "${LORE_TLS_CERT:-}" ]; then
-    cat <<EOF
-
-[server.quic.certificate]
-cert_file = "$LORE_TLS_CERT"
-pkey_file = "$LORE_TLS_KEY"
-EOF
-  fi
-} >"$RUN/lore-config/forge.toml"
+"$FORGE" loreserver-config --store "$RUN/lore-store" ${TLS_ARGS[@]+"${TLS_ARGS[@]}"} \
+  --output "$RUN/lore-config/forge.toml"
 
 say "starting loreserver $("$LORE_BIN_DIR/loreserver" --version | awk '{print $2}') (logs: run/logs/loreserver.log)"
-touch "$RUN/logs/loreserver.log"
-LOG_FROM=$(($(wc -l <"$RUN/logs/loreserver.log") + 1))
 "$LORE_BIN_DIR/loreserver" --config "$RUN/lore-config" --env forge >>"$RUN/logs/loreserver.log" 2>&1 &
 LORE_PID=$!
 for _ in $(seq 1 150); do
-  # Only lines written since this start count.
-  tail -n +"$LOG_FROM" "$RUN/logs/loreserver.log" | grep -qiE 'listening|serving|started' && break
+  curl -fsS http://127.0.0.1:41339/health_check >/dev/null 2>&1 && break
   kill -0 "$LORE_PID" 2>/dev/null || { tail -20 "$RUN/logs/loreserver.log" >&2; die "loreserver exited"; }
   sleep 0.2
 done
+curl -fsS http://127.0.0.1:41339/health_check >/dev/null 2>&1 || die "loreserver did not answer its health check"
 
 cat >&2 <<EOF
 

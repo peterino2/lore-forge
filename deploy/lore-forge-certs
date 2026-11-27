@@ -1,0 +1,30 @@
+#!/bin/sh
+# Copies Caddy's certificate for LORE_FORGE_HOST to /etc/loreserver/tls, where loreserver reads
+# it. loreserver.service runs this before each start; lore-forge-certs.path runs it, and
+# restarts loreserver, when Caddy renews the certificate.
+#
+# Settings come from /etc/lore-forge/lore-forge.env: LORE_FORGE_HOST and CADDY_CERTIFICATES.
+set -eu
+
+ENV_FILE=/etc/lore-forge/lore-forge.env
+if [ -z "${LORE_FORGE_HOST:-}" ] && [ -r "$ENV_FILE" ]; then
+  # Plain KEY=VALUE lines, as systemd reads them.
+  eval "$(grep -E '^(LORE_FORGE_HOST|CADDY_CERTIFICATES)=' "$ENV_FILE")"
+fi
+: "${LORE_FORGE_HOST:?set LORE_FORGE_HOST in $ENV_FILE}"
+: "${CADDY_CERTIFICATES:?set CADDY_CERTIFICATES in $ENV_FILE}"
+
+SOURCE="$CADDY_CERTIFICATES/$LORE_FORGE_HOST"
+TARGET=/etc/loreserver/tls
+if [ ! -s "$SOURCE/$LORE_FORGE_HOST.crt" ] || [ ! -s "$SOURCE/$LORE_FORGE_HOST.key" ]; then
+  echo "lore-forge-certs: Caddy has no certificate for $LORE_FORGE_HOST in $SOURCE yet" >&2
+  echo "lore-forge-certs: is the DNS record in place and ports 80 and 443 open? journalctl -u caddy" >&2
+  exit 1
+fi
+
+install -d -m 0750 -o root -g loreserver "$TARGET"
+install -m 0644 -o root -g loreserver "$SOURCE/$LORE_FORGE_HOST.crt" "$TARGET/cert.pem.new"
+install -m 0640 -o root -g loreserver "$SOURCE/$LORE_FORGE_HOST.key" "$TARGET/key.pem.new"
+mv -f "$TARGET/cert.pem.new" "$TARGET/cert.pem"
+mv -f "$TARGET/key.pem.new" "$TARGET/key.pem"
+echo "lore-forge-certs: installed the certificate for $LORE_FORGE_HOST, $(openssl x509 -noout -enddate -in "$TARGET/cert.pem" 2>/dev/null || echo 'expiry unknown')"

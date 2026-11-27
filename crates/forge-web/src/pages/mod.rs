@@ -344,17 +344,9 @@ pub fn browser(user_agent: &str) -> String {
     }
 }
 
-/// The `lore://` remote of the configured Lore server.
+/// The remote Lore clients use for the configured Lore server.
 pub fn lore_remote(state: &AppState) -> String {
-    let lore = &state.issuer().config().lore_url;
-    match url::Url::parse(lore) {
-        Ok(url) => match (url.host_str(), url.port()) {
-            (Some(host), Some(port)) => format!("lore://{host}:{port}"),
-            (Some(host), None) => format!("lore://{host}"),
-            _ => lore.clone(),
-        },
-        Err(_) => lore.clone(),
-    }
+    state.lore_remote().to_owned()
 }
 
 // Static files ------------------------------------------------------------------------------

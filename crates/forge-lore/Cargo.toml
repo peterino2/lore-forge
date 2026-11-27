@@ -15,7 +15,7 @@ reqwest.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
-tonic = { workspace = true, features = ["channel"] }
+tonic = { workspace = true, features = ["channel", "tls-ring", "tls-native-roots"] }
 tonic-prost.workspace = true
 tonic-types.workspace = true
 tracing.workspace = true

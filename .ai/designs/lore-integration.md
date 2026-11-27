@@ -46,10 +46,14 @@ Lore calls this the capability profile. lore-forge implements all of it; details
 | Token exchange with a resource indicator | RFC 8693, RFC 8707 | Per-repository tokens |
 | Revocation | RFC 7009 | `lore auth logout` |
 
-## Server configuration lore-forge will generate
+## Server configuration lore-forge generates
 
-A sketch of the `loreserver` settings for this design. Field names are from the config
-reference; the values are examples.
+`lore-forge loreserver-config` writes the whole `loreserver` configuration. The trust settings
+are below. With `--store`, `--tls-cert`/`--tls-key`, `--port` and `--http-port`, it also places
+the stores, gives both public endpoints (QUIC and gRPC) the certificate, moves the ports, and
+always binds the plaintext HTTP endpoint to `127.0.0.1`. The deployment that uses this is in
+[deployment.md](deployment.md). Field names are from the config reference; the values are
+examples.
 
 ```toml
 [server.auth]
@@ -74,6 +78,20 @@ Defaults worth knowing: `resource_id_template` is `urc-{id}` and `resource_wildc
 
 **Start order:** `loreserver` fetches the issuer's keys at startup and refuses to start if it
 cannot. lore-forge must be up first.
+
+**Transport security** (verified in v0.14.0's `lore-server-config.md` and `lore-cli-config.md`,
+and by `scripts/e2e-lore.sh`, which runs over TLS by default):
+
+- `[server.grpc]` serves TLS only with its own `certificate` block. Without one it is
+  plaintext, and the CLI's gRPC calls carry tokens in the clear.
+- `[server.http]` cannot serve TLS. Lore's clients do not use it.
+- `lores://` validates the certificate and is the default scheme. `lore://` accepts any QUIC
+  certificate and sends gRPC without TLS.
+- Clients trust the system's roots, or the file `SSL_CERT_FILE` names. `loreserver` reads P-256
+  keys in SEC1 form.
+- Readiness: `loreserver` logs no "listening" line by default; `GET /health_check` on the HTTP
+  port answers once it is up.
+- The `local` lock store is in memory, so a `loreserver` restart releases every lock.
 
 ## Surfaces lore-forge uses
 
@@ -260,6 +278,8 @@ and confirmed by `scripts/e2e-lore.sh` against the v0.14.0 release:
 - Whether a TreeNode in a linked repository can be read with a token for the parent
   repository, or needs one for the linked repository.
 - Paging `RevisionList` with `signature_backward`; the browser does not page yet.
+- Whether a push `loreserver` has acknowledged survives a crash within the local stores'
+  10-second flush interval. A clean SIGTERM stop keeps it (shown by the e2e backup check).
 
 ## Upstream files worth reading
 

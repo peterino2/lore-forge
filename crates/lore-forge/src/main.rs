@@ -34,7 +34,7 @@ enum Command {
     /// Run the server.
     Serve(ServeArgs),
     /// Print the loreserver configuration that makes Lore trust this lore-forge.
-    LoreserverConfig(Urls),
+    LoreserverConfig(LoreserverConfigArgs),
     /// Print a new secret key for LORE_FORGE_SECRET_KEY.
     GenerateSecretKey,
     /// Create an account directly in the database, reading its password from standard input.
@@ -42,6 +42,75 @@ enum Command {
     /// Make a new token signing key current. The previous key keeps verifying; the one before
     /// it is retired. A running server picks the change up within a minute.
     RotateSigningKey(DataDir),
+    /// Write a consistent copy of the database to a new file while the server runs.
+    BackupDatabase(BackupArgs),
+}
+
+#[derive(Args)]
+struct LoreserverConfigArgs {
+    #[command(flatten)]
+    urls: Urls,
+    /// The directory for loreserver's repository stores. Without it they go to the system
+    /// temporary directory, which a reboot can clear.
+    #[arg(long, env = "LORE_FORGE_LORESERVER_STORE")]
+    store: Option<PathBuf>,
+    /// PEM certificate for loreserver's QUIC and gRPC endpoints, for the host in the Lore URL.
+    #[arg(long, env = "LORE_FORGE_LORESERVER_TLS_CERT", requires = "tls_key")]
+    tls_cert: Option<PathBuf>,
+    /// The certificate's PEM private key.
+    #[arg(long, env = "LORE_FORGE_LORESERVER_TLS_KEY", requires = "tls_cert")]
+    tls_key: Option<PathBuf>,
+    /// loreserver's QUIC and gRPC port (default 41337).
+    #[arg(long)]
+    port: Option<u16>,
+    /// loreserver's HTTP port (default 41339), bound to loopback.
+    #[arg(long)]
+    http_port: Option<u16>,
+    /// Write the configuration to this file instead of standard output.
+    #[arg(long)]
+    output: Option<PathBuf>,
+}
+
+fn loreserver_config(args: LoreserverConfigArgs) -> anyhow::Result<()> {
+    let settings = forge_lore::LoreserverSettings {
+        store: args.store,
+        tls: args.tls_cert.zip(args.tls_key),
+        port: args.port,
+        http_port: args.http_port,
+    };
+    let toml = forge_lore::loreserver_config(&args.urls.issuer_config()?, &settings);
+    match args.output {
+        None => print!("{toml}"),
+        Some(path) => {
+            // Replaced whole, so loreserver never reads half a file.
+            let partial = path.with_extension("toml.partial");
+            std::fs::write(&partial, toml).with_context(|| format!("writing {}", partial.display()))?;
+            std::fs::rename(&partial, &path).with_context(|| format!("writing {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Args)]
+struct BackupArgs {
+    /// Where the database lives.
+    #[arg(long, env = "LORE_FORGE_DATA_DIR", default_value = "./data")]
+    data_dir: PathBuf,
+    /// The file to write. It must not exist yet.
+    to: PathBuf,
+}
+
+async fn backup_database(args: BackupArgs) -> anyhow::Result<()> {
+    if args.to.exists() {
+        bail!("{} already exists", args.to.display());
+    }
+    let database = args.data_dir.join(forge_store::DATABASE_FILE);
+    if !database.is_file() {
+        bail!("there is no database at {}", database.display());
+    }
+    forge_store::backup_database(&args.data_dir, &args.to).await?;
+    println!("wrote {}", args.to.display());
+    Ok(())
 }
 
 #[derive(Args)]
@@ -144,6 +213,11 @@ struct ServeArgs {
     /// loreserver's HTTP endpoint, from which the repository browser reads file content.
     #[arg(long, env = "LORE_FORGE_LORE_HTTP_URL", default_value = "http://127.0.0.1:41339")]
     lore_http_url: String,
+    /// The remote Lore clients use, shown in clone and login instructions, such as
+    /// `lores://lore.example.com:41337`. By default derived from the Lore URL: `lores://`, or
+    /// `lore://` for a loopback host.
+    #[arg(long, env = "LORE_FORGE_LORE_REMOTE")]
+    lore_remote: Option<String>,
 }
 
 /// Whether a request is gRPC, which goes to Lore's directory services rather than the web
@@ -157,12 +231,25 @@ fn is_grpc(request: &axum::extract::Request) -> bool {
         .is_some_and(|value| value.starts_with("application/grpc"))
 }
 
+/// The key that encrypts the token signing keys: `LORE_FORGE_SECRET_KEY`, the file
+/// `LORE_FORGE_SECRET_KEY_FILE` names, or the systemd credential `secret-key`.
 fn secret_key() -> anyhow::Result<SecretKey> {
-    let text = std::env::var("LORE_FORGE_SECRET_KEY").context(
-        "LORE_FORGE_SECRET_KEY is not set. It encrypts the token signing keys; create one with \
-         `lore-forge generate-secret-key` and keep it outside the data directory",
-    )?;
-    SecretKey::from_base64(&text).context("LORE_FORGE_SECRET_KEY")
+    if let Ok(text) = std::env::var("LORE_FORGE_SECRET_KEY") {
+        return SecretKey::from_base64(text.trim()).context("LORE_FORGE_SECRET_KEY");
+    }
+    let file = std::env::var_os("LORE_FORGE_SECRET_KEY_FILE").map(PathBuf::from).or_else(|| {
+        std::env::var_os("CREDENTIALS_DIRECTORY").map(|dir| PathBuf::from(dir).join("secret-key"))
+    });
+    if let Some(path) = file {
+        let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        return SecretKey::from_base64(text.trim()).with_context(|| format!("the secret key in {}", path.display()));
+    }
+    bail!(
+        "neither LORE_FORGE_SECRET_KEY nor LORE_FORGE_SECRET_KEY_FILE is set, and there is no \
+         systemd credential `secret-key`. The key encrypts the \
+         token signing keys; create one with `lore-forge generate-secret-key` and keep it outside \
+         the data directory"
+    )
 }
 
 async fn serve(args: ServeArgs) -> anyhow::Result<()> {
@@ -190,7 +277,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
 
     let grpc = Directory::new(pool.clone(), issuer.clone()).routes().into_axum_router();
     let lore = forge_lore::reader::Lore::new(&args.lore_grpc_url, &args.lore_http_url).map_err(anyhow::Error::msg)?;
-    let web = forge_web::router(forge_web::AppState::new(pool, issuer.clone(), oauth, lore));
+    let remote = args.lore_remote.unwrap_or_else(|| forge_web::default_lore_remote(&issuer.config().lore_url));
+    let web = forge_web::router(forge_web::AppState::new(pool, issuer.clone(), oauth, lore, remote));
     let app = axum::Router::new()
         .fallback_service(tower::service_fn(move |request: axum::extract::Request| {
             let target = if is_grpc(&request) { grpc.clone() } else { web.clone() };
@@ -209,11 +297,35 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     );
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+            stop_signal().await;
             tracing::info!("shutting down");
         })
         .await?;
     Ok(())
+}
+
+/// Ctrl-C, or SIGTERM, which service managers send.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::SignalKind;
+        use tokio::signal::unix::signal;
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 #[tokio::main]
@@ -226,15 +338,13 @@ async fn main() -> anyhow::Result<()> {
         .init();
     match Cli::parse().command {
         Command::Serve(args) => serve(args).await,
-        Command::LoreserverConfig(urls) => {
-            print!("{}", forge_lore::loreserver_config(&urls.issuer_config()?));
-            Ok(())
-        }
+        Command::LoreserverConfig(args) => loreserver_config(args),
         Command::GenerateSecretKey => {
             println!("{}", SecretKey::generate_base64());
             Ok(())
         }
         Command::CreateUser(args) => create_user(args).await,
         Command::RotateSigningKey(args) => rotate_signing_key(args).await,
+        Command::BackupDatabase(args) => backup_database(args).await,
     }
 }

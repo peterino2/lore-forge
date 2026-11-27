@@ -21,6 +21,13 @@
 # scripts/desktop-e2e.py: sign-in, clone, the explorer's reads, submit and sync, then locks,
 # lock-on-edit and autosync against bob in his own working copy. NO_DESKTOP=1 skips that.
 #
+# loreserver serves QUIC and gRPC over TLS, as in a deployment, with a certificate for localhost
+# from a CA made for the run; Lore's clients and lore-forge trust it through SSL_CERT_FILE and
+# reach loreserver as lores://localhost. NO_TLS=1 uses lore:// and plaintext gRPC instead.
+#
+# Last, it backs the deployment up with scripts/backup.sh, pushes another revision, restores
+# the backup with scripts/restore.sh and checks the repository is back as it was.
+#
 # HOLD=1 keeps both servers running after the browser checks, for a look at the pages.
 #
 # SMOKE=1 stops after one user's login, create and push.
@@ -34,11 +41,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LORE_BIN_DIR="${LORE_BIN_DIR:-$("$ROOT/scripts/fetch-lore.sh")}"
 LORE="$LORE_BIN_DIR/lore"
+LORE_CLI="$LORE"
 LORESERVER="$LORE_BIN_DIR/loreserver"
 FORGE_PORT="${FORGE_PORT:-18080}"
 FORGE="http://localhost:$FORGE_PORT"
 LORE_PORT="${LORE_PORT:-41337}"
-LORE_REMOTE="lore://localhost:$LORE_PORT"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lore-forge-e2e.XXXXXX")"
 PIDS=()
 export LORE_AUTH_STORE=fallback
@@ -46,6 +53,13 @@ export LORE_AUTH_STORE=fallback
 cleanup() {
   local status=$?
   for pid in ${PIDS[@]+"${PIDS[@]}"}; do kill "$pid" 2>/dev/null || true; done
+  # loreserver is not this shell's child, so `wait` does not cover it.
+  if [ -f "$WORK/loreserver.pid" ]; then
+    local lore_pid
+    lore_pid=$(cat "$WORK/loreserver.pid")
+    kill "$lore_pid" 2>/dev/null || true
+    for _ in $(seq 1 100); do kill -0 "$lore_pid" 2>/dev/null || break; sleep 0.1; done
+  fi
   wait 2>/dev/null || true
   if [ "$status" -ne 0 ]; then
     echo "FAILED; logs and state kept in $WORK" >&2
@@ -69,6 +83,38 @@ wait_for() {
   fail "$what did not come up ($url)"
 }
 
+# The certificate is an EC key in SEC1 form ("EC PRIVATE KEY"), which is what Caddy writes for
+# the Let's Encrypt certificates a deployment hands loreserver.
+TRUST=()
+TLS_ARGS=()
+if [ -z "${NO_TLS:-}" ]; then
+  step "make a CA and a certificate for localhost"
+  TLS="$WORK/tls"
+  mkdir -p "$TLS" "$WORK/bin"
+  openssl ecparam -name prime256v1 -genkey -noout -out "$TLS/ca-key.pem"
+  openssl req -x509 -new -key "$TLS/ca-key.pem" -sha256 -days 2 -subj "/CN=lore-forge e2e CA" \
+    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -out "$TLS/ca.pem" 2>/dev/null
+  openssl ecparam -name prime256v1 -genkey -noout -out "$TLS/key.pem"
+  openssl req -new -key "$TLS/key.pem" -subj "/CN=localhost" -out "$TLS/server.csr" 2>/dev/null
+  printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' >"$TLS/ext.cnf"
+  openssl x509 -req -in "$TLS/server.csr" -CA "$TLS/ca.pem" -CAkey "$TLS/ca-key.pem" -CAcreateserial \
+    -days 2 -sha256 -extfile "$TLS/ext.cnf" -out "$TLS/cert.pem" 2>/dev/null
+  grep -q "BEGIN EC PRIVATE KEY" "$TLS/key.pem" || fail "openssl did not write a SEC1 key"
+  TRUST=(env "SSL_CERT_FILE=$TLS/ca.pem")
+  TLS_ARGS=(--tls-cert "$TLS/cert.pem" --tls-key "$TLS/key.pem")
+  # Every lore command trusts the run's CA; nothing else does, so builds still reach crates.io.
+  printf '#!/bin/sh\nSSL_CERT_FILE=%s exec %s "$@"\n' "$TLS/ca.pem" "$LORE_CLI" >"$WORK/bin/lore"
+  chmod +x "$WORK/bin/lore"
+  LORE="$WORK/bin/lore"
+  LORE_REMOTE="lores://localhost:$LORE_PORT"
+  export LORE_FORGE_LORE_GRPC_URL="https://localhost:$LORE_PORT"
+else
+  LORE_REMOTE="lore://localhost:$LORE_PORT"
+  export LORE_FORGE_LORE_GRPC_URL="http://127.0.0.1:$LORE_PORT"
+fi
+export LORE_FORGE_LORE_REMOTE="$LORE_REMOTE"
+
 step "build lore-forge"
 cargo build --quiet --manifest-path "$ROOT/Cargo.toml" -p lore-forge
 FORGE_BIN="$ROOT/target/debug/lore-forge"
@@ -77,13 +123,17 @@ export LORE_FORGE_SECRET_KEY="$("$FORGE_BIN" generate-secret-key)"
 export LORE_FORGE_PUBLIC_URL="$FORGE"
 export LORE_FORGE_LORE_URL="https://localhost"
 export LORE_FORGE_DATA_DIR="$WORK/forge-data"
-export LORE_FORGE_LORE_GRPC_URL="http://127.0.0.1:$LORE_PORT"
 export LORE_FORGE_LORE_HTTP_URL="http://127.0.0.1:$((LORE_PORT + 2))"
 
+start_forge() {
+  ${TRUST[@]+"${TRUST[@]}"} "$FORGE_BIN" serve --listen "127.0.0.1:$FORGE_PORT" >>"$WORK/forge.log" 2>&1 &
+  FORGE_PID=$!
+  PIDS+=("$FORGE_PID")
+  wait_for lore-forge "$FORGE/.well-known/openid-configuration"
+}
+
 step "start lore-forge on $FORGE"
-"$FORGE_BIN" serve --listen "127.0.0.1:$FORGE_PORT" >"$WORK/forge.log" 2>&1 &
-PIDS+=($!)
-wait_for lore-forge "$FORGE/.well-known/openid-configuration"
+start_forge
 
 step "first-run setup in the browser flow"
 JAR="$WORK/alice.cookies"
@@ -101,38 +151,38 @@ printf 'bob password\n' | "$FORGE_BIN" create-user --username bob --display-name
 
 step "start loreserver with the generated configuration"
 mkdir -p "$WORK/lore-config"
-{
-  "$FORGE_BIN" loreserver-config
-  cat <<EOF
-
-[immutable_store.local]
-path = "$WORK/lore-store"
-
-[mutable_store.local]
-path = "$WORK/lore-store"
-
-[telemetry.logger]
-format = "text"
-
-[server.quic]
-port = $LORE_PORT
-
-[server.grpc]
-port = $LORE_PORT
-
-[server.http]
-port = $((LORE_PORT + 2))
-EOF
-} >"$WORK/lore-config/forge.toml"
-"$LORESERVER" --config "$WORK/lore-config" --env forge >"$WORK/loreserver.log" 2>&1 &
-LORE_PID=$!
-PIDS+=("$LORE_PID")
+"$FORGE_BIN" loreserver-config --store "$WORK/lore-store" --port "$LORE_PORT" --http-port "$((LORE_PORT + 2))" \
+  ${TLS_ARGS[@]+"${TLS_ARGS[@]}"} --output "$WORK/lore-config/forge.toml"
+# Started and stopped through these two scripts, which backup.sh also runs. The process ID is in
+# loreserver.pid, since a restart from backup.sh is not this shell's child.
+export E2E_WORK="$WORK" E2E_LORESERVER="$LORESERVER" E2E_HEALTH="http://127.0.0.1:$((LORE_PORT + 2))/health_check"
+cat >"$WORK/bin-start-loreserver" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+log="$E2E_WORK/loreserver.log"
+from=$(($(cat "$log" 2>/dev/null | wc -l) + 1))
+"$E2E_LORESERVER" --config "$E2E_WORK/lore-config" --env forge >>"$log" 2>&1 &
+pid=$!
+echo "$pid" >"$E2E_WORK/loreserver.pid"
 for _ in $(seq 1 150); do
-  grep -qiE 'listening|serving|started' "$WORK/loreserver.log" && break
-  kill -0 "$LORE_PID" 2>/dev/null || { cat "$WORK/loreserver.log" >&2; fail "loreserver exited"; }
+  curl -fsS "$E2E_HEALTH" >/dev/null 2>&1 && exit 0
+  kill -0 "$pid" 2>/dev/null || { tail -n +"$from" "$log" >&2; echo "loreserver exited" >&2; exit 1; }
   sleep 0.2
 done
-sleep 1
+echo "loreserver did not start" >&2
+exit 1
+EOF
+cat >"$WORK/bin-stop-loreserver" <<'EOF'
+#!/usr/bin/env bash
+pid=$(cat "$E2E_WORK/loreserver.pid")
+kill -TERM "$pid" 2>/dev/null || exit 0
+for _ in $(seq 1 300); do kill -0 "$pid" 2>/dev/null || exit 0; sleep 0.1; done
+echo "loreserver did not stop" >&2
+exit 1
+EOF
+chmod +x "$WORK/bin-start-loreserver" "$WORK/bin-stop-loreserver"
+"$WORK/bin-start-loreserver" || fail "loreserver did not start"
+LORE_PID=$(cat "$WORK/loreserver.pid")
 
 # Logs `$1` (a user with cookie jar `$2`) into the Lore CLI by approving the device code.
 lore_login() {
@@ -174,6 +224,23 @@ mkdir -p "$WORK/alice-work"
   "$LORE" commit "First revision"
   "$LORE" push
 )
+
+if [ -z "${NO_TLS:-}" ]; then
+  step "alice: a client that does not trust the certificate, or skips TLS, is refused"
+  if (cd "$WORK" && "$LORE_CLI" clone "$LORE_REMOTE/alice/demo" untrusted-clone) >"$WORK/untrusted.log" 2>&1; then
+    fail "a client without the CA cloned over lores://"
+  fi
+  if (cd "$WORK" && "$LORE" clone "lore://localhost:$LORE_PORT/alice/demo" plaintext-clone) >"$WORK/plaintext.log" 2>&1; then
+    fail "a lore:// clone worked against loreserver's TLS gRPC endpoint"
+  fi
+  # Only TLS tells the two apart from the clones that work, but check they failed connecting,
+  # not over permissions. The plaintext one reports either message, run to run.
+  for log in untrusted plaintext; do
+    grep -qE "Disconnected from server|connection closed" "$WORK/$log.log" \
+      || { cat "$WORK/$log.log" >&2; fail "the $log clone failed for another reason"; }
+  done
+  echo "both failed to connect"
+fi
 
 if [ -n "${SMOKE:-}" ]; then
   printf '\nPASS (smoke): one login, create and push against %s\n' "$("$LORESERVER" --version 2>/dev/null || echo loreserver)"
@@ -344,6 +411,7 @@ if [ -z "${NO_DESKTOP:-}" ]; then
     export LORE_FORGE_LIBLORE="$LIBLORE_DIR/$LIBLORE_FILE"
     export LORE_AUTH_PATH="$WORK/auth-desktop"
     export RUST_LOG="${RUST_LOG:-info,forge_service=debug}"
+    [ -n "${TLS:-}" ] && export SSL_CERT_FILE="$TLS/ca.pem"
     exec "$ROOT/desktop/target/debug/forge-service"
   ) >"$WORK/desktop/stdout.log" 2>&1 &
   DESKTOP_PID=$!
@@ -364,8 +432,47 @@ fi
 
 if [ -n "${HOLD:-}" ]; then
   echo "holding both servers for a look: $FORGE (alice / alice password), state in $WORK; Ctrl-C ends"
-  wait "$LORE_PID"
+  while kill -0 "$(cat "$WORK/loreserver.pid")" 2>/dev/null; do sleep 1; done
 fi
+
+step "backup: back up, push another revision, restore, and the repository is as it was"
+export LORE_AUTH_PATH="$WORK/auth-alice"
+# A fresh clone: the desktop checks moved alice/demo on past alice-work.
+(cd "$WORK" && "$LORE" clone "$LORE_REMOTE/alice/demo" backup-work) >"$WORK/backup-clone.log" 2>&1 \
+  || { cat "$WORK/backup-clone.log" >&2; fail "cloning for the backup check failed"; }
+(
+  cd "$WORK/backup-work"
+  echo backed up >backed.txt
+  "$LORE" stage backed.txt
+  "$LORE" commit "Pushed just before the backup"
+  "$LORE" push
+) >"$WORK/before-backup.log" 2>&1 || { cat "$WORK/before-backup.log" >&2; fail "the push before the backup failed"; }
+LORE_FORGE_BIN="$FORGE_BIN" LORE_STORE="$WORK/lore-store" LORESERVER_BIN="$LORESERVER" \
+  LORESERVER_STOP="$WORK/bin-stop-loreserver" LORESERVER_START="$WORK/bin-start-loreserver" \
+  "$ROOT/scripts/backup.sh" "$WORK/backups" | tee "$WORK/backup.log"
+SNAPSHOT="$WORK/backups/$(readlink "$WORK/backups/latest")"
+[ -f "$SNAPSHOT/lore-forge.sqlite" ] && [ -d "$SNAPSHOT/lore-store" ] && [ -f "$SNAPSHOT/MANIFEST" ] \
+  || fail "the backup lacks the database, the store or its manifest"
+(
+  cd "$WORK/backup-work"
+  echo lost >lost.txt
+  "$LORE" stage lost.txt
+  "$LORE" commit "Pushed after the backup"
+  "$LORE" push
+) >"$WORK/after-backup.log" 2>&1 || { cat "$WORK/after-backup.log" >&2; fail "the push after the backup failed"; }
+"$WORK/bin-stop-loreserver"
+kill "$FORGE_PID" && wait "$FORGE_PID" 2>/dev/null || true
+LORE_STORE="$WORK/lore-store" "$ROOT/scripts/restore.sh" "$SNAPSHOT" | tee "$WORK/restore.log"
+start_forge
+"$WORK/bin-start-loreserver" || fail "loreserver did not start on the restored store"
+(cd "$WORK" && "$LORE" clone "$LORE_REMOTE/alice/demo" restored-clone) >"$WORK/restored-clone.log" 2>&1 \
+  || { cat "$WORK/restored-clone.log" >&2; fail "cloning the restored repository failed"; }
+[ "$(cat "$WORK/restored-clone/backed.txt")" = "backed up" ] || fail "the restore lost the revision pushed before the backup"
+[ ! -e "$WORK/restored-clone/lost.txt" ] || fail "the restore kept a revision pushed after the backup"
+page "$JAR" /alice/demo | grep -q '>backed.txt<' || fail "the browser does not read the restored repository"
+ls -d "$WORK"/lore-store.before-restore-* "$LORE_FORGE_DATA_DIR"/lore-forge.sqlite.before-restore-* >/dev/null \
+  || fail "restore did not keep what it replaced"
+echo "restored $(basename "$SNAPSHOT"): backed.txt is there, lost.txt is not"
 
 step "alice: logout revokes the CLI login"
 export LORE_AUTH_PATH="$WORK/auth-alice"

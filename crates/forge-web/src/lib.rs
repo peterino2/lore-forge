@@ -35,18 +35,35 @@ struct Inner {
     oauth: OAuth,
     lore: forge_lore::reader::Lore,
     limiter: limiter::Limiter,
+    /// The remote Lore clients use, for instructions.
+    lore_remote: String,
     /// `scheme://host[:port]` of the canonical URL, for checking `Origin`.
     public_origin: String,
     secure_cookies: bool,
 }
 
 impl AppState {
-    pub fn new(pool: SqlitePool, issuer: Arc<Issuer>, oauth: OAuth, lore: forge_lore::reader::Lore) -> Self {
+    pub fn new(
+        pool: SqlitePool,
+        issuer: Arc<Issuer>,
+        oauth: OAuth,
+        lore: forge_lore::reader::Lore,
+        lore_remote: String,
+    ) -> Self {
         let public = url::Url::parse(&issuer.config().issuer).expect("issuer URL is a URL");
         let public_origin = public.origin().ascii_serialization();
         let secure_cookies = public.scheme() == "https";
         AppState {
-            inner: Arc::new(Inner { pool, issuer, oauth, lore, limiter: limiter::Limiter::default(), public_origin, secure_cookies }),
+            inner: Arc::new(Inner {
+                pool,
+                issuer,
+                oauth,
+                lore,
+                lore_remote,
+                limiter: limiter::Limiter::default(),
+                public_origin,
+                secure_cookies,
+            }),
         }
     }
 
@@ -73,6 +90,24 @@ impl AppState {
 
     fn limiter(&self) -> &limiter::Limiter {
         &self.inner.limiter
+    }
+
+    /// The remote Lore clients use, such as `lores://lore.example.com:41337`.
+    fn lore_remote(&self) -> &str {
+        &self.inner.lore_remote
+    }
+}
+
+/// The Lore remote for a deployment whose Lore URL is `lore_url`: its host and any port under
+/// `lores://`, which checks the server's certificate, or `lore://` for a loopback host, where
+/// `loreserver` makes its own certificate.
+pub fn default_lore_remote(lore_url: &str) -> String {
+    let Ok(url) = url::Url::parse(lore_url) else { return lore_url.to_owned() };
+    let Some(host) = url.host_str() else { return lore_url.to_owned() };
+    let scheme = if matches!(host, "localhost" | "127.0.0.1" | "[::1]") { "lore" } else { "lores" };
+    match url.port() {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
     }
 }
 

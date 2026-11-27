@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up lore-forge and loreserver
+After=lore-forge.service loreserver.service
+
+[Service]
+Type=oneshot
+# Stops loreserver for a few seconds; see the script.
+ExecStart=/opt/lore-forge/scripts/backup.sh /var/backups/lore-forge
+Nice=10
+IOSchedulingClass=idle

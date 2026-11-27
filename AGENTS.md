@@ -23,7 +23,12 @@ tokens Lore verifies, per-repository permissions, and a self-hosted forge UI on 
   default the release pinned in `lore.lock`, fetched into `.lore/` by `scripts/fetch-lore.sh`.
   Set `LORE_BIN_DIR` to test another build, and `LORE_PORT`/`FORGE_PORT` to run it beside a
   deployment started by `scripts/start.sh`. Run it after any change to the issuer, registry or
-  directory, and whenever the Lore version moves. `SMOKE=1` stops after one login and push.
+  directory, the generated `loreserver` config, the backup scripts, and whenever the Lore
+  version moves. `SMOKE=1` stops after one login and push.
+  It runs loreserver over TLS (`lores://`) with a CA made for the run, trusted through
+  `SSL_CERT_FILE` by the lore commands, lore-forge and the desktop service only; `NO_TLS=1`
+  uses `lore://`. It ends with a backup, a push, and a restore through `scripts/backup.sh` and
+  `scripts/restore.sh`.
   It also drives the desktop `forge-service` through `scripts/desktop-e2e.py`, so run it after
   service changes too; `NO_DESKTOP=1` skips that. That part signs in a second user, bob, with a
   CLI working copy, to check locks and autosync between two users. The service logs at
@@ -58,10 +63,12 @@ tokens Lore verifies, per-repository permissions, and a self-hosted forge UI on 
 | `crates/forge-id` | Secret key, passwords, signing keys and JWTs, users, sessions, the issuer (`src/issuer/`) |
 | `crates/forge-lore` | Vendored Lore protos (`proto/`), the gRPC directory and registry, generated `loreserver` config |
 | `crates/forge-web` | axum routes: issuer endpoints, pages (maud), CSRF and security headers |
-| `crates/lore-forge` | The binary: `serve`, `loreserver-config`, `generate-secret-key`, `create-user` |
+| `crates/lore-forge` | The binary: `serve`, `loreserver-config`, `generate-secret-key`, `create-user`, `rotate-signing-key`, `backup-database` |
 | `scripts/start.sh` | Starts a deployment from `run/` (git-ignored): settings, secret key, both servers |
 | `scripts/fetch-lore.sh`, `lore.lock` | Downloads the pinned Lore release into `.lore/` (git-ignored), checking SHA-256; `--liblore` fetches liblore and `lore.h` |
 | `scripts/e2e-lore.sh`, `scripts/desktop-e2e.py` | End-to-end test against real Lore, including the desktop service |
+| `scripts/backup.sh`, `scripts/restore.sh` | Back up and restore the database and loreserver's store together |
+| `deploy/` | Production on Linux: `install.sh`, systemd units, the Caddy site, the settings template, `README.md` for operators |
 | `desktop/` | The desktop client: `gui/` (C++ tray app), `service/` and `protocol/` (Rust), `lore-sys/` (liblore bindings; `gen/` regenerates them), `vendor/` (UHDK, Dear ImGui) |
 
 - [.ai/designs/](.ai/designs/) holds the design documents. Start with
@@ -77,6 +84,7 @@ tokens Lore verifies, per-repository permissions, and a self-hosted forge UI on 
 | [web-ui.md](.ai/designs/web-ui.md) | Server-rendered UI stack and its security constraints |
 | [forge-features.md](.ai/designs/forge-features.md) | Repo browser, change requests, landing, activity |
 | [storage.md](.ai/designs/storage.md) | SQLite, the data directory, tables |
+| [deployment.md](.ai/designs/deployment.md) | Production on Linux: TLS, Caddy, systemd, backups |
 | [desktop-client.md](.ai/designs/desktop-client.md) | The desktop client: service, GUI, TUI, their protocol, liblore, UHDK |
 
 ## Working on the design
