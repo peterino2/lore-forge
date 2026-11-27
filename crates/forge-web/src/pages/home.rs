@@ -96,6 +96,12 @@ pub async fn home(State(state): State<AppState>, viewer: Result<Viewer, Response
                         "lore clone " (remote) "/" (username) "/my-game"
                     } }
                 }))
+                (super::panel("Desktop client", html! {
+                    p.muted {
+                        "A tray app that keeps workspaces in sync. "
+                        a href="/download" { "Download it for Linux or Windows" } "."
+                    }
+                }))
             }
         }
     })

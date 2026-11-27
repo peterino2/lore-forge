@@ -60,6 +60,10 @@ struct LoreserverConfigArgs {
     /// The certificate's PEM private key.
     #[arg(long, env = "LORE_FORGE_LORESERVER_TLS_KEY", requires = "tls_cert")]
     tls_key: Option<PathBuf>,
+    /// Use the certificate for QUIC only and keep gRPC plaintext, because a proxy in front ends
+    /// TLS on the gRPC port. lore-forge then reads loreserver's gRPC over plain http.
+    #[arg(long, env = "LORE_FORGE_LORESERVER_GRPC_TLS_AT_PROXY", requires = "tls_cert")]
+    grpc_tls_at_proxy: bool,
     /// loreserver's QUIC and gRPC port (default 41337).
     #[arg(long)]
     port: Option<u16>,
@@ -75,6 +79,7 @@ fn loreserver_config(args: LoreserverConfigArgs) -> anyhow::Result<()> {
     let settings = forge_lore::LoreserverSettings {
         store: args.store,
         tls: args.tls_cert.zip(args.tls_key),
+        grpc_tls_at_proxy: args.grpc_tls_at_proxy,
         port: args.port,
         http_port: args.http_port,
     };
@@ -218,6 +223,10 @@ struct ServeArgs {
     /// `lore://` for a loopback host.
     #[arg(long, env = "LORE_FORGE_LORE_REMOTE")]
     lore_remote: Option<String>,
+    /// Directory of desktop client archives offered at /download, as written by
+    /// scripts/build-desktop-dist.sh. Unset: the page says none are published.
+    #[arg(long, env = "LORE_FORGE_DOWNLOADS_DIR")]
+    downloads_dir: Option<PathBuf>,
 }
 
 /// Whether a request is gRPC, which goes to Lore's directory services rather than the web
@@ -278,7 +287,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     let grpc = Directory::new(pool.clone(), issuer.clone()).routes().into_axum_router();
     let lore = forge_lore::reader::Lore::new(&args.lore_grpc_url, &args.lore_http_url).map_err(anyhow::Error::msg)?;
     let remote = args.lore_remote.unwrap_or_else(|| forge_web::default_lore_remote(&issuer.config().lore_url));
-    let web = forge_web::router(forge_web::AppState::new(pool, issuer.clone(), oauth, lore, remote));
+    let state =
+        forge_web::AppState::new(pool, issuer.clone(), oauth, lore, remote).with_downloads(args.downloads_dir);
+    let web = forge_web::router(state);
     let app = axum::Router::new()
         .fallback_service(tower::service_fn(move |request: axum::extract::Request| {
             let target = if is_grpc(&request) { grpc.clone() } else { web.clone() };

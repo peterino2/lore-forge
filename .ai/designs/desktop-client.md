@@ -373,13 +373,25 @@ goes on when its warm-up sync is refused, so such a state can be captured.
   again after each rebuild) before liblore may read the store's key. `LORE_AUTH_STORE=fallback`
   avoids that; the e2e uses it.
 
+On Linux (NixOS 25.11, x86-64), 2026-11-27, from the archives `scripts/build-desktop-dist.sh`
+packs (see [Packaging](#packaging)):
+
+- `forge-service`, linked by `zig cc` against glibc 2.39, loads the bundled `liblore.so`
+  (`0.14.0+2389`) and listens on its socket.
+- `forge-desktop --test` did not finish a frame from the shell it was run in, with the
+  bundled GUI or a native debug build alike, so the window is untried on Linux. A run from a
+  terminal in the desktop session is the next check.
+
 Compiled and linked only, not run:
 
 - **GUI:** `zig build -Dtarget=x86_64-windows-gnu` (a GUI-subsystem PE) and `x86_64-linux-gnu`.
-- **liblore on Windows and Linux:** `zig build` fetches and installs liblore on macOS and
-  Linux only; the Windows release is a zip, and nothing unpacks it yet.
-- **Service on Windows:** the named-pipe code path has not been compiled; the Rust Windows
-  target is not installed here.
+- **Service on Windows:** cross-compiled for `x86_64-pc-windows-gnu` with Cargo, linked by
+  `zig cc` against Zig's MinGW (UCRT) and LLVM libunwind, with Zig's `dlltool`. It imports
+  only system DLLs; the named-pipe code path has never run.
+- **liblore on Windows:** `LORE_TARGET=x86_64-pc-windows-msvc scripts/fetch-lore.sh --liblore`
+  fetches and unpacks the release zip (`lore.dll`, `lore.h`). The DLL links the C runtime
+  statically, so it needs no Visual C++ redistributable. A MinGW-linked service loading an
+  MSVC-built DLL is expected to work through the C ABI, but has not been tried.
 - **GUI pipe client:** the Windows code path compiles, but no Windows run has exercised it.
 
 Found while building:
@@ -387,6 +399,30 @@ Found while building:
 - **Unix socket path length.** A socket path must fit `sun_path`: 103 bytes on macOS, 107 on
   Linux. The default locations fit. A long `LORE_FORGE_DESKTOP_DIR` does not, and both sides
   then say so rather than failing vaguely.
+
+## Packaging
+
+`scripts/build-desktop-dist.sh` builds, on one Linux machine, an archive per platform into
+`run/downloads/`, which lore-forge offers at `/download` to signed-in users (owner,
+2026-11-27):
+
+| Archive | Contents |
+| --- | --- |
+| `lore-forge-desktop-linux-x86_64.tar.gz` | `forge-desktop`, `forge-service`, `liblore.so` |
+| `lore-forge-desktop-windows-x86_64.zip` | `forge-desktop.exe`, `forge-service.exe`, `lore.dll` |
+
+Each also holds Lore's MIT licence and third-party notices, and a `README.txt`. Beside them,
+`SHA256SUMS` and a one-line `BUILD` (commit, Lore version, date).
+
+- The GUI is built with `zig build -Doptimize=ReleaseSafe -Dservice=false`; Windows' `.pdb`
+  is left out.
+- The service is built with Cargo for each target, linked by `zig cc` through wrappers the
+  script writes: on Linux against glibc 2.39 (liblore's own floor) and the standard
+  `/lib64` loader rather than the build machine's, on Windows as described under
+  [Verified so far](#verified-so-far).
+- liblore comes from the release pinned in `lore.lock`.
+- The archives are not signed. macOS is not packaged yet; whether it can be built from Linux
+  (the GUI links Apple's frameworks) is untried.
 
 ## Milestones
 
@@ -420,6 +456,7 @@ Found while building:
   them. Enforcing them would need a hook in Lore or a check in lore-forge's authorizer.
 - Whether the service should start at login (launch agent, systemd user unit, Run key), and
   who installs that.
-- Packaging and signing per platform.
+- Signing the archives, installers, and a macOS package. Unsigned archives exist; see
+  [Packaging](#packaging).
 - Whether to adopt Epic's desktop client once it is open source. Lore's roadmap promises it
   for 2027; today it is a closed binary.

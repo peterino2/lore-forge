@@ -68,6 +68,7 @@ tokens Lore verifies, per-repository permissions, and a self-hosted forge UI on 
 | `scripts/fetch-lore.sh`, `lore.lock` | Downloads the pinned Lore release into `.lore/` (git-ignored), checking SHA-256; `--liblore` fetches liblore and `lore.h` |
 | `scripts/e2e-lore.sh`, `scripts/desktop-e2e.py` | End-to-end test against real Lore, including the desktop service |
 | `scripts/backup.sh`, `scripts/restore.sh` | Back up and restore the database and loreserver's store together |
+| `scripts/build-desktop-dist.sh` | Cross-compiles the desktop client for Linux and Windows with Zig and packs the archives `/download` serves |
 | `deploy/` | Production on Linux: `install.sh`, systemd units, the Caddy site, the settings template, `README.md` for operators |
 | `desktop/` | The desktop client: `gui/` (C++ tray app), `service/` and `protocol/` (Rust), `lore-sys/` (liblore bindings; `gen/` regenerates them), `vendor/` (UHDK, Dear ImGui) |
 

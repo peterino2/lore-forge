@@ -29,6 +29,20 @@ async fn app_with(provider_base: Option<&str>) -> App {
 }
 
 async fn build(provider_base: Option<&str>, lore: forge_lore::reader::Lore) -> App {
+    build_with(provider_base, lore, |state| state).await
+}
+
+/// An app whose state `configure` adjusts, such as to offer downloads.
+async fn app_configured(configure: impl FnOnce(super::AppState) -> super::AppState) -> App {
+    let (grpc, content) = crate::fake_lore::start("author-id").await;
+    build_with(None, forge_lore::reader::Lore::new(&grpc, &content).unwrap(), configure).await
+}
+
+async fn build_with(
+    provider_base: Option<&str>,
+    lore: forge_lore::reader::Lore,
+    configure: impl FnOnce(super::AppState) -> super::AppState,
+) -> App {
     let store = forge_store::testing::store().await;
     let pool = store.pool().clone();
     let secret = SecretKey::from_base64(&SecretKey::generate_base64()).unwrap();
@@ -44,7 +58,7 @@ async fn build(provider_base: Option<&str>, lore: forge_lore::reader::Lore) -> A
         oauth = oauth.with_test_base(base);
     }
     let remote = super::default_lore_remote(&issuer.config().lore_url);
-    App { router: super::router(super::AppState::new(pool, issuer, oauth, lore, remote)), store }
+    App { router: super::router(configure(super::AppState::new(pool, issuer, oauth, lore, remote))), store }
 }
 
 struct Reply {
@@ -648,4 +662,77 @@ fn lore_remote_checks_certificates_except_on_loopback() {
     assert_eq!(remote("https://lore.example.com:41337"), "lores://lore.example.com:41337");
     assert_eq!(remote("https://localhost"), "lore://localhost");
     assert_eq!(remote("https://127.0.0.1:42337"), "lore://127.0.0.1:42337");
+}
+
+#[tokio::test]
+async fn downloads_need_a_session_and_serve_only_offered_files() {
+    // The offered directory sits inside the temporary one, so a file beside it can stand for
+    // what a path escaping the directory would reach.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("offered")).unwrap();
+    std::fs::write(root.path().join("outside.zip"), b"outside").unwrap();
+    let dir = root.path().join("offered");
+    let linux = "lore-forge-desktop-linux-x86_64.tar.gz";
+    let hash = "ab".repeat(32);
+    std::fs::write(dir.join(linux), b"linux archive").unwrap();
+    std::fs::write(dir.join("lore-forge-desktop-windows-x86_64.zip"), b"windows archive").unwrap();
+    std::fs::write(dir.join("SHA256SUMS"), format!("{hash}  {linux}\n")).unwrap();
+    std::fs::write(dir.join("BUILD"), "lore-forge abc1234, Lore v0.14.0, built 2026-11-27T01:19Z\n").unwrap();
+    std::fs::write(dir.join(".lore-forge-desktop-linux-x86_64.tar.gz.new"), b"half written").unwrap();
+    std::fs::write(dir.join("notes.txt"), b"not offered").unwrap();
+    let offered = dir.clone();
+    let app = app_configured(move |state| state.with_downloads(Some(offered))).await;
+    let cookies = app.set_up().await;
+
+    // Signed out, both the page and the files send the visitor to sign in.
+    let page = app.get("/download", "").await;
+    assert_eq!(page.status, StatusCode::SEE_OTHER);
+    assert_eq!(page.location(), "/login?next=%2Fdownload");
+    let file = app.get(&format!("/downloads/{linux}"), "").await;
+    assert_eq!(file.status, StatusCode::SEE_OTHER);
+    assert!(file.location().starts_with("/login?next="), "{}", file.location());
+
+    let page = app.get("/download", &cookies).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains(&format!("href=\"/downloads/{linux}\"")), "{}", page.body);
+    assert!(page.body.contains("lore-forge-desktop-windows-x86_64.zip"), "{}", page.body);
+    assert!(page.body.contains(&hash), "the checksum is shown");
+    assert!(page.body.contains("Lore v0.14.0, built"), "the build line is shown");
+    assert!(page.body.contains("Experimental"), "the Windows build is marked");
+    assert!(!page.body.contains(".new") && !page.body.contains("notes.txt"), "{}", page.body);
+
+    let file = app.get(&format!("/downloads/{linux}"), &cookies).await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.body, "linux archive");
+    assert_eq!(file.headers[header::CONTENT_TYPE], "application/gzip");
+    assert_eq!(file.headers[header::CONTENT_LENGTH], "13");
+    assert_eq!(file.headers[header::CONTENT_DISPOSITION], format!("attachment; filename=\"{linux}\""));
+    assert_eq!(file.headers[header::CACHE_CONTROL], "private, no-cache");
+    let sums = app.get("/downloads/SHA256SUMS", &cookies).await;
+    assert_eq!(sums.status, StatusCode::OK);
+    assert!(sums.body.contains(linux));
+
+    for refused in [
+        "/downloads/BUILD",
+        "/downloads/notes.txt",
+        "/downloads/.lore-forge-desktop-linux-x86_64.tar.gz.new",
+        "/downloads/..%2Foutside.zip",
+        "/downloads/%2E%2E%2Foutside.zip",
+        "/downloads/missing.zip",
+    ] {
+        assert_eq!(app.get(refused, &cookies).await.status, StatusCode::NOT_FOUND, "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn downloads_page_without_builds() {
+    let app = app().await;
+    let cookies = app.set_up().await;
+    let page = app.get("/download", &cookies).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("No desktop builds are published"), "{}", page.body);
+    assert_eq!(app.get("/downloads/x.zip", &cookies).await.status, StatusCode::NOT_FOUND);
+    // The nav and the home page lead to it.
+    assert!(page.body.contains("href=\"/download\""));
+    assert!(app.get("/", &cookies).await.body.contains("href=\"/download\""));
 }

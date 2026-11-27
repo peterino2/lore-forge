@@ -6,6 +6,10 @@
 #                                     desktop client's service loads
 #   scripts/fetch-lore.sh --liblore-to FILE
 #                                     fetch liblore, then copy the library to FILE (for zig build)
+#   LORE_TARGET=x86_64-pc-windows-msvc scripts/fetch-lore.sh --liblore
+#                                     liblore for another platform, into .lore/<version>/<target>/
+#                                     (for packaging the desktop client; lore and loreserver are
+#                                     always this machine's)
 #   scripts/fetch-lore.sh --pin vX.Y.Z  re-pin lore.lock to another release (needs `gh`)
 #
 # The version and the SHA-256 of every archive are pinned in lore.lock, so a download that does
@@ -100,26 +104,30 @@ fetch() {
   echo "$dir"
 }
 
-# The library's file name in the release archive for this machine.
+# The library's file name in the release archive for a platform (default: this machine's).
 library_file() {
-  case "$(uname -s)" in
-    Darwin) echo liblore.dylib ;;
+  case "${1:-$(target)}" in
+    *-windows-*) echo lore.dll ;;
+    *-apple-darwin) echo liblore.dylib ;;
     *) echo liblore.so ;;
   esac
 }
 
 fetch_liblore() {
   [ -f "$LOCK" ] || die "$LOCK is missing"
-  local version target dir file
+  local version target dir file ext
   version=$(awk '$1 == "version" { print $2 }' "$LOCK")
-  target=$(target)
+  target=${LORE_TARGET:-$(target)}
   dir="$ROOT/.lore/$version"
-  file=$(library_file)
+  # Another platform's library goes beside this machine's, not over it.
+  [ -z "${LORE_TARGET:-}" ] || [ "$LORE_TARGET" = "$(target)" ] || dir="$dir/$target"
+  file=$(library_file "$target")
   if [ -f "$dir/$file" ] && [ -f "$dir/lore.h" ]; then
     echo "$dir"
     return
   fi
-  local archive="liblore-$version-$target.tar.gz" expected actual
+  case "$target" in *-windows-*) ext=zip ;; *) ext=tar.gz ;; esac
+  local archive="liblore-$version-$target.$ext" expected actual
   expected=$(awk -v a="$archive" '$1 == "sha256" && $2 == a { print $3 }' "$LOCK")
   [ -n "$expected" ] || die "$LOCK pins no $archive; re-pin with --pin $version"
   WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fetch-lore.XXXXXX")
@@ -129,7 +137,12 @@ fetch_liblore() {
   actual=$(sha256 "$WORK_DIR/$archive")
   [ "$actual" = "$expected" ] || die "$archive has SHA-256 $actual, but lore.lock pins $expected"
   mkdir -p "$WORK_DIR/lib"
-  tar -xzf "$WORK_DIR/$archive" -C "$WORK_DIR/lib"
+  if [ "$ext" = zip ]; then
+    command -v unzip >/dev/null || die "unpacking $archive needs unzip"
+    unzip -q "$WORK_DIR/$archive" -d "$WORK_DIR/lib"
+  else
+    tar -xzf "$WORK_DIR/$archive" -C "$WORK_DIR/lib"
+  fi
   [ -f "$WORK_DIR/lib/$file" ] && [ -f "$WORK_DIR/lib/lore.h" ] || die "$archive holds no $file and lore.h"
   mkdir -p "$dir"
   cp "$WORK_DIR/lib/$file" "$WORK_DIR/lib/lore.h" "$dir/"

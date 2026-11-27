@@ -233,6 +233,10 @@ pub struct LoreserverSettings {
     /// self-signed certificate made at each start, and gRPC is plaintext, which is fine only on
     /// one machine.
     pub tls: Option<(PathBuf, PathBuf)>,
+    /// Keep gRPC plaintext even with `tls`, which then serves QUIC only: for a deployment whose
+    /// proxy ends TLS on the gRPC port and forwards it to `loreserver` over a private link.
+    /// QUIC's TLS always ends at `loreserver`.
+    pub grpc_tls_at_proxy: bool,
     /// The QUIC (UDP) and gRPC (TCP) port, 41337 by default.
     pub port: Option<u16>,
     /// The HTTP port, 41339 by default. It is plaintext and bound to loopback.
@@ -281,7 +285,9 @@ pub fn loreserver_config(config: &forge_id::IssuerConfig, settings: &LoreserverS
     if let Some((cert, key)) = &settings.tls {
         let files = [format!("cert_file = {}", path(cert)), format!("pkey_file = {}", path(key))];
         table("server.quic.certificate", &files);
-        table("server.grpc.certificate", &files);
+        if !settings.grpc_tls_at_proxy {
+            table("server.grpc.certificate", &files);
+        }
     }
     // The HTTP endpoint has no TLS setting, and Lore clients do not use it: only lore-forge's
     // repository browser reads file content there, from the same machine.
@@ -337,6 +343,7 @@ mod tests {
             tls: Some(("/etc/loreserver/tls/cert.pem".into(), "/etc/loreserver/tls/key \"x\".pem".into())),
             port: Some(42337),
             http_port: Some(42339),
+            grpc_tls_at_proxy: false,
         };
         let toml = loreserver_config(&config, &settings);
         for table in ["server.quic.certificate", "server.grpc.certificate"] {
@@ -349,5 +356,22 @@ mod tests {
         assert!(toml.contains("[server.http]\nhost = \"127.0.0.1\"\nport = 42339\n"));
         assert!(toml.contains("[immutable_store.local]\npath = \"/var/lib/loreserver/store\"\n"));
         assert!(toml.contains("[mutable_store.local]\npath = \"/var/lib/loreserver/store\"\n"));
+    }
+
+    #[test]
+    fn a_proxy_can_end_grpc_tls() {
+        let config = forge_id::IssuerConfig::new(
+            &"https://lore.example.com".parse().unwrap(),
+            &"https://lore.example.com".parse().unwrap(),
+            "lore-cli",
+        );
+        let settings = LoreserverSettings {
+            tls: Some(("/tls/cert.pem".into(), "/tls/key.pem".into())),
+            grpc_tls_at_proxy: true,
+            ..LoreserverSettings::default()
+        };
+        let toml = loreserver_config(&config, &settings);
+        assert!(toml.contains("[server.quic.certificate]\ncert_file = \"/tls/cert.pem\"\n"));
+        assert!(!toml.contains("server.grpc.certificate"), "{toml}");
     }
 }

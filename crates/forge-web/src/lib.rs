@@ -13,6 +13,8 @@ mod limiter;
 mod pages;
 mod security;
 
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
@@ -40,6 +42,8 @@ struct Inner {
     /// `scheme://host[:port]` of the canonical URL, for checking `Origin`.
     public_origin: String,
     secure_cookies: bool,
+    /// The desktop client archives offered at `/download`, if any.
+    downloads: Option<PathBuf>,
 }
 
 impl AppState {
@@ -63,8 +67,23 @@ impl AppState {
                 limiter: limiter::Limiter::default(),
                 public_origin,
                 secure_cookies,
+                downloads: None,
             }),
         }
+    }
+
+    fn configure(mut self, change: impl FnOnce(&mut Inner)) -> Self {
+        change(Arc::get_mut(&mut self.inner).expect("configured before the state is shared"));
+        self
+    }
+
+    /// Offers the desktop client archives in `dir` at `/download`.
+    pub fn with_downloads(self, dir: Option<PathBuf>) -> Self {
+        self.configure(|inner| inner.downloads = dir)
+    }
+
+    fn downloads(&self) -> Option<&Path> {
+        self.inner.downloads.as_deref()
     }
 
     fn pool(&self) -> &SqlitePool {
@@ -117,6 +136,7 @@ pub fn router(state: AppState) -> Router {
     use pages::admin;
     use pages::auth;
     use pages::browse;
+    use pages::downloads;
     use pages::orgs;
     use pages::repos;
     use pages::service_accounts as sa;
@@ -139,6 +159,8 @@ pub fn router(state: AppState) -> Router {
         .route("/static/app.css", get(pages::stylesheet))
         .route("/static/vga-8x16.ttf", get(pages::font))
         .route("/licenses", get(pages::licences))
+        .route("/download", get(downloads::page_handler))
+        .route("/downloads/{file}", get(downloads::file))
         // Getting in.
         .route("/setup", get(auth::setup_form).post(auth::setup))
         .route("/login", get(auth::login_form).post(auth::login))

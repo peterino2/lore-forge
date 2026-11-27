@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod auth;
 pub mod browse;
+pub mod downloads;
 pub mod graph;
 pub mod home;
 pub mod orgs;
@@ -43,6 +44,7 @@ pub enum Nav {
     None,
     Repos,
     Orgs,
+    Desktop,
     Settings,
     Admin,
 }
@@ -125,6 +127,7 @@ fn layout(title: &str, chrome: &Chrome<'_>, narrow: bool, body: Markup) -> Marku
                         @if let Some(session) = chrome.session {
                             (tab(Nav::Repos, "/", "Repos"))
                             (tab(Nav::Orgs, "/orgs", "Orgs"))
+                            (tab(Nav::Desktop, "/download", "Desktop"))
                             (tab(Nav::Settings, "/settings", "Settings"))
                             @if matches!(session.user.role, InstanceRole::Owner | InstanceRole::Admin) {
                                 (tab(Nav::Admin, "/admin", "Admin"))

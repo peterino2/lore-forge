@@ -49,11 +49,18 @@ Ctrl-C stops both servers. Later runs reuse everything in `run/`, which is git-i
 | `lore-store/` | `loreserver`'s repository storage |
 | `lore-config/` | The `loreserver` configuration, regenerated on every start |
 | `logs/` | Both servers' logs |
+| `downloads/` | Desktop client archives for `/download`, from `scripts/build-desktop-dist.sh` |
 
 To serve other machines, set `PUBLIC_URL` to lore-forge's https URL. Behind a reverse proxy, the
 proxy must pass HTTP/2 through so gRPC works. Also set `LORE_URL` and `LORE_REMOTE` to the host
 clients use for Lore, and `LORE_TLS_CERT`/`LORE_TLS_KEY` to a real certificate. Without one,
-`loreserver` makes a self-signed certificate on every start.
+`loreserver` makes a self-signed certificate on every start. `LORE_REMOTE` is also the remote
+the pages tell people to use; make it `lores://`, since `lore://` neither checks the
+certificate nor encrypts gRPC.
+
+If a proxy in front ends TLS on TCP 41337 and forwards Lore's gRPC over a private link, set
+`LORE_GRPC_TLS_AT_PROXY=1`: the certificate then serves only QUIC, whose TLS always ends at
+`loreserver`, and gRPC stays plaintext behind the proxy.
 
 `PUBLIC_URL` is the token issuer, so do not change it once people have logged in.
 
@@ -81,8 +88,11 @@ asks for it until you choose **Always Allow**.
 ## Desktop client
 
 [desktop/](desktop/README.md) holds a tray application and the per-user service it talks to.
-They are early: the service simulates sync for now. It builds with Zig and Cargo, separately
-from the server.
+It builds with Zig and Cargo, separately from the server.
+
+`scripts/build-desktop-dist.sh` cross-compiles it for Linux and Windows and packs an archive
+for each into `run/downloads/`, which lore-forge offers to signed-in users at `/download`. Both
+builds are experimental: neither window has yet been run on that platform.
 
 ## Testing
 

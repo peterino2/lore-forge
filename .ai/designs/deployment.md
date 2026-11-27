@@ -34,6 +34,16 @@ loreserver :41337 udp+tcp (TLS) ── /var/lib/loreserver/store
 - `loreserver` only *wants* lore-forge, so restarting lore-forge does not restart it and
   drop its locks.
 
+## TLS ending at a proxy
+
+A deployment whose proxy ends TLS on TCP 41337 (one public host relaying to `loreserver` on
+another over a private link) sets `LORE_GRPC_TLS_AT_PROXY=1` for `scripts/start.sh`, or passes
+`lore-forge loreserver-config --grpc-tls-at-proxy`. The certificate is then written for
+`[server.quic]` only: QUIC cannot be ended at an ordinary proxy, so its TLS stays at
+`loreserver`, while gRPC is plaintext behind the proxy and lore-forge's browser reads it at
+`http://127.0.0.1:41337` (owner, 2026-11-27). Checked by a unit test of the generated
+configuration; the e2e test does not run this shape.
+
 ## Verified
 
 In Lore v0.14.0's `docs/reference/lore-server-config.md` and `lore-cli-config.md`:

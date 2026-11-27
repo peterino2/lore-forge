@@ -11,6 +11,7 @@
 #   run/lore-config/     the loreserver configuration this script generates on every start
 #   run/lore-store/      loreserver's repository storage
 #   run/logs/            both processes' logs
+#   run/downloads/       desktop client archives offered at /download (scripts/build-desktop-dist.sh)
 #
 # Needs Rust and protoc to build lore-forge, and curl and tar to fetch Lore. Ctrl-C stops both.
 
@@ -52,6 +53,10 @@ LORE_REMOTE=lore://localhost:41337
 # real deployment on Linux, see deploy/README.md instead of this script.
 LORE_TLS_CERT=
 LORE_TLS_KEY=
+
+# 1 when a proxy in front ends TLS on TCP 41337 and forwards gRPC to loreserver over a private
+# link: the certificate above then serves QUIC only, and gRPC stays plaintext behind the proxy.
+LORE_GRPC_TLS_AT_PROXY=
 EOF
   say "wrote $ENV_FILE with local defaults"
 fi
@@ -77,12 +82,20 @@ export LORE_FORGE_PUBLIC_URL="$PUBLIC_URL"
 export LORE_FORGE_LORE_URL="$LORE_URL"
 export LORE_FORGE_DATA_DIR="$RUN/forge-data"
 export LORE_FORGE_LORE_REMOTE="$LORE_REMOTE"
+# Desktop client archives for /download, from scripts/build-desktop-dist.sh.
+export LORE_FORGE_DOWNLOADS_DIR="$RUN/downloads"
 TLS_ARGS=()
 if [ -n "${LORE_TLS_CERT:-}" ]; then
   TLS_ARGS=(--tls-cert "$LORE_TLS_CERT" --tls-key "${LORE_TLS_KEY:?set LORE_TLS_KEY beside LORE_TLS_CERT}")
-  # With a certificate gRPC is TLS too, reached by the name the certificate is for.
-  REMOTE_HOST="${LORE_REMOTE#*://}"
-  export LORE_FORGE_LORE_GRPC_URL="https://${REMOTE_HOST%%/*}"
+  if [ "${LORE_GRPC_TLS_AT_PROXY:-}" = 1 ]; then
+    # A proxy ends gRPC's TLS, so loreserver's gRPC stays plaintext and lore-forge reads it
+    # here, at the default http://127.0.0.1:41337.
+    TLS_ARGS+=(--grpc-tls-at-proxy)
+  else
+    # With a certificate gRPC is TLS too, reached by the name the certificate is for.
+    REMOTE_HOST="${LORE_REMOTE#*://}"
+    export LORE_FORGE_LORE_GRPC_URL="https://${REMOTE_HOST%%/*}"
+  fi
 fi
 
 FORGE_PID=""

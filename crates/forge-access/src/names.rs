@@ -3,7 +3,7 @@
 /// Words that occupy the top level of the web UI's paths, so no user or organisation may be
 /// named after them.
 const RESERVED: &[&str] = &[
-    ".well-known", "about", "admin", "api", "assets", "device", "explore", "favicon.ico",
+    ".well-known", "about", "admin", "api", "assets", "device", "download", "downloads", "explore", "favicon.ico",
     "health", "help", "licenses", "login", "logout", "new", "oauth", "org", "orgs", "raw", "robots.txt",
     "settings", "setup", "signup", "static", "user", "users",
 ];
