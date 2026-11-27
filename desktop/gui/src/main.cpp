@@ -204,6 +204,37 @@ bool NormalizeServerWorks() {
     return ok;
 }
 
+// The transfer text on the workspace bar.
+bool TransferTextWorks() {
+    model::Transfer up;
+    up.up = true;
+    up.bytes_done = uint64_t(5) << 29; // 2.5 GB
+    up.bytes_total = uint64_t(6) << 30;
+    up.rate = 40 << 20;
+    up.elapsed_ms = 140'400;
+    model::Transfer down;
+    down.bytes_done = 812'000;
+    down.elapsed_ms = 1'560;
+    down.rate = 812'000 / 1.56;
+    model::Transfer starting = down;
+    starting.rate = -1;
+    std::pair<std::string, std::string> cases[] = {
+        {model::DescribeRunning(up), "UP 40.0 MB/s  2.5 GB of 6.0 GB  1m 30s left"},
+        {model::DescribeFinished(up), "pushed 2.5 GB in 2m 20s, 40.0 MB/s"},
+        {model::DescribeRunning(starting), "DOWN ...  793.0 KB"},
+        {model::DescribeFinished(down), "fetched 793.0 KB in 1.6s, 508.3 KB/s"},
+        {model::Bytes(17), "17 B"},
+        {model::Duration(7500), "2h 05m"},
+    };
+    bool ok = true;
+    for (const auto &[got, want] : cases)
+        if (got != want) {
+            std::fprintf(stderr, "forge-desktop: --test: transfer text \"%s\", not \"%s\"\n", got.c_str(), want.c_str());
+            ok = false;
+        }
+    return ok;
+}
+
 // A sign-in in progress or just finished.
 struct LoginState {
     std::string remote, url, code, phase, message;
@@ -903,7 +934,12 @@ void App::HandleMessage(const json::Value &message) {
                     w.activity.phase = params["phase"].str();
                     w.activity.message = params["message"].str();
                     w.activity.progress = float(params["progress"].num(-1));
+                    w.activity.transfer = model::ParseTransfer(params["transfer"]);
                     bool done = w.activity.phase == "finished";
+                    if (done && w.activity.transfer.Any()) {
+                        w.activity.last = w.activity.transfer;
+                        w.activity.last_kind = w.activity.kind;
+                    }
                     if (w.activity.phase == "failed")
                         error_ = w.name + ": " + w.activity.message;
                     if (done && w.activity.kind == "submit" && w.id == selected_workspace_) {
@@ -1586,7 +1622,7 @@ int main(int argc, char **argv) {
         }
     }
     if (test) {
-        if (!NormalizeServerWorks())
+        if (!NormalizeServerWorks() || !TransferTextWorks())
             return 1;
         // Never touch the user's own service: the spawned one inherits this directory.
         std::string dir, error;

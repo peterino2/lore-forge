@@ -16,6 +16,7 @@ use std::time::Instant;
 use forge_protocol::Account;
 use forge_protocol::Activity;
 use forge_protocol::Change;
+use forge_protocol::Direction;
 use forge_protocol::ChangesResult;
 use forge_protocol::FileHistoryResult;
 use forge_protocol::FilesResult;
@@ -35,6 +36,7 @@ use forge_protocol::Notification;
 use forge_protocol::PROTOCOL_VERSION;
 use forge_protocol::PathParams;
 use forge_protocol::Phase;
+use forge_protocol::Transfer;
 use forge_protocol::RemoteParams;
 use forge_protocol::RepositoriesResult;
 use forge_protocol::Repository;
@@ -259,9 +261,21 @@ impl Service {
     }
 
     fn activity(&self, workspace: &str, kind: &str, phase: Phase, progress: Option<f32>, message: impl Into<String>) {
+        self.transfer_activity(workspace, kind, phase, progress, message, None);
+    }
+
+    fn transfer_activity(
+        &self,
+        workspace: &str,
+        kind: &str,
+        phase: Phase,
+        progress: Option<f32>,
+        message: impl Into<String>,
+        transfer: Option<Transfer>,
+    ) {
         self.notify(
             events::ACTIVITY,
-            Activity { workspace: workspace.into(), kind: kind.into(), phase, progress, message: message.into() },
+            Activity { workspace: workspace.into(), kind: kind.into(), phase, progress, message: message.into(), transfer },
         );
     }
 
@@ -665,14 +679,31 @@ impl Service {
         let service = Arc::clone(&self);
         let progress_id = id.clone();
         let path = workspace.path.clone();
+        let meter = Arc::new(Mutex::new(Meter::new(Direction::Down)));
+        let counted = Arc::clone(&meter);
         let result = self
             .blocking(move |lore| {
                 let globals = lore::globals(&path);
                 let mut outcome = None;
+                let mut files_shown = (0, 0);
                 let synced = lore.revision_sync(&globals, |event| match event {
                     Event::SyncProgress { files_done, files_total, bytes_done, bytes_total } => {
-                        let fraction = fraction(bytes_done, bytes_total).or_else(|| fraction(files_done, files_total));
-                        service.activity(&progress_id, "sync", Phase::Running, fraction, format!("{files_done}/{files_total} files"));
+                        let mut meter = counted.lock().unwrap();
+                        // Throttled, but a new file count always shows.
+                        if meter.update(bytes_done, bytes_total) || files_shown != (files_done, files_total) {
+                            files_shown = (files_done, files_total);
+                            let fraction = fraction(bytes_done, bytes_total).or_else(|| fraction(files_done, files_total));
+                            let transfer = meter.running();
+                            drop(meter);
+                            service.transfer_activity(
+                                &progress_id,
+                                "sync",
+                                Phase::Running,
+                                fraction,
+                                format!("{files_done}/{files_total} files"),
+                                transfer,
+                            );
+                        }
                     }
                     Event::SyncRevision { number, merge, conflict, .. } => outcome = Some((number, merge, conflict)),
                     _ => {}
@@ -707,7 +738,8 @@ impl Service {
                 self.release(&id, None);
                 self.clear_warning(&id);
                 self.refresh(&id).await;
-                self.activity(&id, "sync", Phase::Finished, Some(1.0), message);
+                let transfer = meter.lock().unwrap().finished();
+                self.transfer_activity(&id, "sync", Phase::Finished, Some(1.0), message, transfer);
             }
             Err((_, message)) => {
                 self.release(&id, Some(message.clone()));
@@ -726,6 +758,8 @@ impl Service {
         let service = Arc::clone(&self);
         let progress_id = id.clone();
         let path = workspace.path.clone();
+        let meter = Arc::new(Mutex::new(Meter::new(Direction::Up)));
+        let counted = Arc::clone(&meter);
         let result = self
             .blocking(move |lore| {
                 let globals = lore::globals(&path);
@@ -754,10 +788,16 @@ impl Service {
                         .map_err(|error| lore_failure("commit", error))?;
                     }
                     service.activity(&progress_id, "submit", Phase::Running, Some(0.4), "pushing");
+                    counted.lock().unwrap().restart();
                     lore.branch_push(&globals, |event| {
                         if let Event::PushProgress { bytes_done, bytes_total } = event {
-                            let fraction = fraction(bytes_done, bytes_total).map(|f| 0.4 + 0.6 * f);
-                            service.activity(&progress_id, "submit", Phase::Running, fraction, "pushing");
+                            let mut meter = counted.lock().unwrap();
+                            if meter.update(bytes_done, bytes_total) {
+                                let fraction = fraction(bytes_done, bytes_total).map(|f| 0.4 + 0.6 * f);
+                                let transfer = meter.running();
+                                drop(meter);
+                                service.transfer_activity(&progress_id, "submit", Phase::Running, fraction, "pushing", transfer);
+                            }
                         }
                     })
                     .map_err(|error| lore_failure("push", error))?;
@@ -782,7 +822,8 @@ impl Service {
                     }
                 }
                 self.refresh(&id).await;
-                self.activity(&id, "submit", Phase::Finished, Some(1.0), message);
+                let transfer = meter.lock().unwrap().finished();
+                self.transfer_activity(&id, "submit", Phase::Finished, Some(1.0), message, transfer);
             }
             Err((_, message)) => {
                 self.release(&id, Some(message.clone()));
@@ -994,13 +1035,29 @@ impl Service {
         let service = Arc::clone(&self);
         let progress_id = id.clone();
         let path = workspace.path.clone();
+        let meter = Arc::new(Mutex::new(Meter::new(Direction::Down)));
+        let counted = Arc::clone(&meter);
         let result = self
             .blocking(move |lore| {
                 let globals = lore::globals(&path);
+                let mut files_shown = (0, 0);
                 let cloned = lore.repository_clone(&globals, &url, |event| {
                     if let Event::CloneProgress { files_done, files_total, bytes_done, bytes_total } = event {
-                        let fraction = fraction(bytes_done, bytes_total).or_else(|| fraction(files_done, files_total));
-                        service.activity(&progress_id, "clone", Phase::Running, fraction, format!("{files_done}/{files_total} files"));
+                        let mut meter = counted.lock().unwrap();
+                        if meter.update(bytes_done, bytes_total) || files_shown != (files_done, files_total) {
+                            files_shown = (files_done, files_total);
+                            let fraction = fraction(bytes_done, bytes_total).or_else(|| fraction(files_done, files_total));
+                            let transfer = meter.running();
+                            drop(meter);
+                            service.transfer_activity(
+                                &progress_id,
+                                "clone",
+                                Phase::Running,
+                                fraction,
+                                format!("{files_done}/{files_total} files"),
+                                transfer,
+                            );
+                        }
                     }
                 });
                 let _ = lore.repository_flush(&globals);
@@ -1012,7 +1069,8 @@ impl Service {
                 self.release(&id, None);
                 self.refresh(&id).await;
                 self.watch(&id);
-                self.activity(&id, "clone", Phase::Finished, Some(1.0), "cloned");
+                let transfer = meter.lock().unwrap().finished();
+                self.transfer_activity(&id, "clone", Phase::Finished, Some(1.0), "cloned", transfer);
             }
             Err((_, message)) => {
                 // Forget the workspace; the folder and whatever arrived stay for the user.
@@ -1143,6 +1201,87 @@ fn fraction(done: u64, total: u64) -> Option<f32> {
     (total > 0).then(|| (done as f32 / total as f32).clamp(0.0, 1.0))
 }
 
+/// Measures a transfer from liblore's running byte counts: its speed over the last few seconds,
+/// and when to tell the frontends, so tens of thousands of progress events become a few a second.
+struct Meter {
+    direction: Direction,
+    started: Instant,
+    /// Recent (time, bytes done), oldest first, spanning about [`Meter::WINDOW`].
+    samples: std::collections::VecDeque<(Instant, u64)>,
+    done: u64,
+    total: u64,
+    sent: Option<Instant>,
+}
+
+impl Meter {
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+    /// Shorter than this, a rate is mostly noise.
+    const SHORTEST: std::time::Duration = std::time::Duration::from_millis(500);
+
+    fn new(direction: Direction) -> Self {
+        Self { direction, started: Instant::now(), samples: Default::default(), done: 0, total: 0, sent: None }
+    }
+
+    /// Starts timing again, for a transfer that follows other work (a push after staging).
+    fn restart(&mut self) {
+        *self = Self::new(self.direction);
+    }
+
+    /// Records a count; true when it is time to tell the frontends.
+    fn update(&mut self, done: u64, total: u64) -> bool {
+        self.update_at(Instant::now(), done, total)
+    }
+
+    fn update_at(&mut self, now: Instant, done: u64, total: u64) -> bool {
+        self.done = done;
+        self.total = total;
+        self.samples.push_back((now, done));
+        // Keep one sample older than the window, so the rate always spans the whole of it.
+        while self.samples.len() > 2 && now.duration_since(self.samples[1].0) >= Self::WINDOW {
+            self.samples.pop_front();
+        }
+        let due = self.sent.is_none_or(|sent| now.duration_since(sent) >= Self::EVERY);
+        if due {
+            self.sent = Some(now);
+        }
+        due
+    }
+
+    fn rate(&self) -> Option<f64> {
+        let (&(first, from), &(last, to)) = (self.samples.front()?, self.samples.back()?);
+        let span = last.duration_since(first);
+        (span >= Self::SHORTEST).then(|| to.saturating_sub(from) as f64 / span.as_secs_f64())
+    }
+
+    fn running(&self) -> Option<Transfer> {
+        self.transfer(self.rate(), Instant::now())
+    }
+
+    /// The whole transfer, with its average rate; none when no bytes moved.
+    fn finished(&self) -> Option<Transfer> {
+        self.finished_at(Instant::now())
+    }
+
+    fn finished_at(&self, now: Instant) -> Option<Transfer> {
+        if self.done == 0 {
+            return None;
+        }
+        let elapsed = now.duration_since(self.started).as_secs_f64();
+        self.transfer((elapsed > 0.0).then(|| self.done as f64 / elapsed), now)
+    }
+
+    fn transfer(&self, rate: Option<f64>, now: Instant) -> Option<Transfer> {
+        (self.done > 0 || self.total > 0).then(|| Transfer {
+            direction: self.direction,
+            bytes_done: self.done,
+            bytes_total: self.total,
+            rate,
+            elapsed_ms: now.duration_since(self.started).as_millis() as u64,
+        })
+    }
+}
+
 fn canonical(path: &str) -> Result<String, Failure> {
     std::fs::canonicalize(path)
         .map(|path| path.to_string_lossy().into_owned())
@@ -1181,6 +1320,30 @@ mod tests {
     use tokio::io::Lines;
 
     use super::*;
+
+    #[test]
+    fn meter_measures_the_last_few_seconds_and_throttles() {
+        let mut meter = Meter::new(Direction::Up);
+        let start = meter.started;
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(meter.update_at(at(0), 0, 1000));
+        assert!(!meter.update_at(at(100), 10, 1000), "within 250 ms of the last report");
+        assert_eq!(meter.rate(), None, "too short to measure");
+        // 10 bytes a second for 4 s, then 100 a second: the window sees only the fast part.
+        for s in 1..=4 {
+            meter.update_at(at(s * 1000), s * 10, 1000);
+        }
+        for s in 1..=4 {
+            meter.update_at(at(4000 + s * 1000), 40 + s * 100, 1000);
+        }
+        let rate = meter.rate().unwrap();
+        assert!((rate - 100.0).abs() < 1e-9, "{rate}");
+        assert!(meter.update_at(at(8300), 440, 1000), "a report is due again");
+        let done = meter.finished_at(at(10_000)).unwrap();
+        assert_eq!((done.direction, done.bytes_done, done.bytes_total, done.elapsed_ms), (Direction::Up, 440, 1000, 10_000));
+        assert!((done.rate.unwrap() - 44.0).abs() < 1e-9, "the average over the whole transfer");
+        assert_eq!(Meter::new(Direction::Down).finished(), None, "nothing moved");
+    }
 
     struct Client {
         lines: Lines<BufReader<tokio::io::ReadHalf<DuplexStream>>>,

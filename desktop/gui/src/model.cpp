@@ -2,6 +2,7 @@
 
 #include "theme.hpp"
 
+#include <cstdio>
 #include <ctime>
 
 namespace model {
@@ -195,6 +196,72 @@ std::vector<Lock> ParseLocks(const json::Value &list) {
         l.locked_at_ms = uint64_t(item["locked_at_ms"].num());
         out.push_back(std::move(l));
     }
+    return out;
+}
+
+Transfer ParseTransfer(const json::Value &value) {
+    Transfer t;
+    if (!value.is_object())
+        return t;
+    t.up = value["direction"].str() == "up";
+    t.bytes_done = uint64_t(value["bytes_done"].num());
+    t.bytes_total = uint64_t(value["bytes_total"].num());
+    t.rate = value["rate"].num(-1);
+    t.elapsed_ms = uint64_t(value["elapsed_ms"].num());
+    return t;
+}
+
+std::string Bytes(uint64_t bytes) {
+    static const char *const units[] = {"B", "KB", "MB", "GB", "TB"};
+    double value = double(bytes);
+    int unit = 0;
+    while (value >= 1024 && unit < 4) {
+        value /= 1024;
+        ++unit;
+    }
+    char out[32];
+    if (unit == 0)
+        std::snprintf(out, sizeof out, "%llu B", (unsigned long long)bytes);
+    else
+        std::snprintf(out, sizeof out, "%.1f %s", value, units[unit]);
+    return out;
+}
+
+std::string Duration(uint64_t seconds) {
+    char out[32];
+    if (seconds < 60)
+        std::snprintf(out, sizeof out, "%llus", (unsigned long long)seconds);
+    else if (seconds < 3600)
+        std::snprintf(out, sizeof out, "%llum %02llus", (unsigned long long)(seconds / 60), (unsigned long long)(seconds % 60));
+    else
+        std::snprintf(out, sizeof out, "%lluh %02llum", (unsigned long long)(seconds / 3600),
+                      (unsigned long long)(seconds / 60 % 60));
+    return out;
+}
+
+std::string DescribeRunning(const Transfer &t) {
+    std::string out = t.up ? "UP " : "DOWN ";
+    out += t.rate >= 0 ? Bytes(uint64_t(t.rate)) + "/s" : "...";
+    out += "  " + Bytes(t.bytes_done);
+    if (t.bytes_total) {
+        out += " of " + Bytes(t.bytes_total);
+        if (t.rate > 0 && t.bytes_total > t.bytes_done)
+            out += "  " + Duration(uint64_t(double(t.bytes_total - t.bytes_done) / t.rate + 0.5)) + " left";
+    }
+    return out;
+}
+
+std::string DescribeFinished(const Transfer &t) {
+    std::string out = (t.up ? "pushed " : "fetched ") + Bytes(t.bytes_done) + " in ";
+    if (t.elapsed_ms < 10'000) {
+        char seconds[16];
+        std::snprintf(seconds, sizeof seconds, "%.1fs", t.elapsed_ms / 1000.0);
+        out += seconds;
+    } else {
+        out += Duration((t.elapsed_ms + 500) / 1000);
+    }
+    if (t.rate >= 0)
+        out += ", " + Bytes(uint64_t(t.rate)) + "/s";
     return out;
 }
 

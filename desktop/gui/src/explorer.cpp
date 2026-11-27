@@ -53,17 +53,6 @@ void Note(const char *text, ImU32 colour = theme::kMuted) {
     theme::TextAt({p.x + 8, p.y + 2}, colour, text, p.x + ImGui::GetItemRectSize().x);
 }
 
-std::string Size(uint64_t bytes) {
-    char out[32];
-    if (bytes < 1024)
-        std::snprintf(out, sizeof out, "%llu B", (unsigned long long)bytes);
-    else if (bytes < 1024 * 1024)
-        std::snprintf(out, sizeof out, "%.1f KB", bytes / 1024.0);
-    else
-        std::snprintf(out, sizeof out, "%.1f MB", bytes / (1024.0 * 1024.0));
-    return out;
-}
-
 ImU32 FileTint(const std::string &name) {
     auto ends = [&name](const char *suffix) {
         size_t n = std::char_traits<char>::length(suffix);
@@ -319,6 +308,11 @@ void Explorer::DrawBar(const model::Workspace &ws, const model::Repo &repo, Expl
         theme::Progress(ws.activity.progress < 0 ? 0 : ws.activity.progress, bar);
         float mw = ImGui::CalcTextSize(ws.activity.message.c_str()).x;
         theme::TextAt({std::max(x, button_x - 24 - bar - mw), y}, theme::kMuted, ws.activity.message.c_str(), button_x - 24 - bar);
+    } else if (ws.activity.last.Any()) {
+        // The last transfer, until the next starts.
+        std::string last = model::DescribeFinished(ws.activity.last);
+        float lw = ImGui::CalcTextSize(last.c_str()).x;
+        theme::TextAt({std::max(x, button_x - 12 - lw), y}, theme::kMuted, last.c_str(), button_x - 12);
     }
     ImGui::SetCursorScreenPos({button_x, p.y});
     if (sign_in) {
@@ -337,6 +331,8 @@ void Explorer::DrawBar(const model::Workspace &ws, const model::Repo &repo, Expl
     if (theme::Button("SYNC", connected && !busy && ws.signed_in, !sign_in))
         host.Sync();
     ImGui::SetCursorScreenPos({p.x, p.y + ImGui::GetFrameHeight() + 2 + 6});
+    if (busy && ws.activity.transfer.Any())
+        theme::TextColoured(theme::kSpark, model::DescribeRunning(ws.activity.transfer).c_str());
     if (!ws.error.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, theme::kRed);
         ImGui::TextWrapped("%s", ws.error.c_str());
@@ -611,7 +607,7 @@ void Explorer::DrawFileList(model::Repo &repo, ExplorerHost &host) {
         theme::TextAt({p.x + 30, y}, e.change == model::Action::Delete ? theme::kMuted : theme::kPaper, e.name.c_str(),
                       p.x + size_right - 80);
         if (!e.dir && e.change != model::Action::Delete) {
-            std::string size = Size(e.size);
+            std::string size = model::Bytes(e.size);
             theme::TextAt({p.x + size_right - ImGui::CalcTextSize(size.c_str()).x, y}, theme::kMuted, size.c_str());
         }
         float tx = p.x + state_x;
@@ -654,7 +650,7 @@ void Explorer::DrawFileDetails(const model::Workspace &ws, model::Repo &repo, Ex
         if (listed != repo.dirs.end())
             facts = std::to_string(listed->second.size()) + " items";
     } else {
-        facts = e->change == model::Action::Delete ? "deleted here" : Size(e->size);
+        facts = e->change == model::Action::Delete ? "deleted here" : model::Bytes(e->size);
         ImU32 colour = 0;
         if (StateLabel(e->change, colour) && e->change != model::Action::Delete)
             facts += e->change == model::Action::Add ? "   new here" : "   changed here";

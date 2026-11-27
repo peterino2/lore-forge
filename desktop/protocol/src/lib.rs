@@ -543,6 +543,33 @@ pub struct Activity {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<f32>,
     pub message: String,
+    /// Bytes moving to or from the server, once liblore has counted any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<Transfer>,
+}
+
+/// A sync's, submit's or clone's bytes so far. On `finished`, the whole transfer: `rate` is then
+/// its average.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Transfer {
+    pub direction: Direction,
+    pub bytes_done: u64,
+    /// 0 while liblore is still finding the work to do.
+    pub bytes_total: u64,
+    /// Bytes per second over the last few seconds; absent until there is enough to measure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<f64>,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    /// To the server: a submit's push.
+    Up,
+    /// From the server: a sync or a clone. A sync counts the bytes of the files it writes, some
+    /// of which may come from the local cache rather than the network.
+    Down,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

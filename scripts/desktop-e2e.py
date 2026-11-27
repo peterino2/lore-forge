@@ -232,14 +232,16 @@ def main():
     if changes != {("a.txt", "modify"), ("e.txt", "add"), ("kept.txt", "add")}:
         fail(f"changes are {changes}")
     service.call("submit", {"workspace": ws, "message": "From the desktop", "paths": ["a.txt", "e.txt"]})
-    service.finished(ws, "submit")
+    pushed = service.finished(ws, "submit").get("transfer")
+    if not pushed or pushed["direction"] != "up" or pushed["bytes_done"] <= 0:
+        fail(f"the submit's transfer is {pushed}")
     left = [c["path"] for c in service.call("changes", {"workspace": ws})["changes"]]
     if left != ["kept.txt"]:
         fail(f"after submit the changes are {left}")
     newest = service.call("history", {"workspace": ws})["revisions"][0]
     if newest["message"] != "From the desktop" or newest["author"] != "alice":
         fail(f"the newest revision is {newest}")
-    step(f"submitted r{newest['number']}, kept.txt left out")
+    step(f"submitted r{newest['number']}, kept.txt left out; pushed {pushed['bytes_done']} bytes")
 
     # The CLI's working copy, added and synced: it gets the desktop's revision.
     cli = os.path.join(work, "alice-work")
@@ -247,7 +249,9 @@ def main():
         f.write("local\n")
     cli_ws = service.call("workspace_add", {"path": cli})["id"]
     service.call("sync_now", {"workspace": cli_ws})
-    service.finished(cli_ws, "sync")
+    fetched = service.finished(cli_ws, "sync").get("transfer")
+    if not fetched or fetched["direction"] != "down" or fetched["bytes_done"] <= 0:
+        fail(f"the sync's transfer is {fetched}")
     with open(os.path.join(cli, "a.txt")) as f:
         if f.read().strip() != "five":
             fail("sync did not bring a.txt from the desktop's submit")
@@ -260,7 +264,7 @@ def main():
     ws_state = {w["id"]: w for w in status["workspaces"]}
     if ws_state[cli_ws]["revision"] != newest["number"]:
         fail(f"the synced workspace is at r{ws_state[cli_ws]['revision']}, not r{newest['number']}")
-    step(f"working copy synced to r{newest['number']}, local.txt kept")
+    step(f"working copy synced to r{newest['number']}, local.txt kept; fetched {fetched['bytes_done']} bytes")
 
     service.call("workspace_remove", {"workspace": cli_ws})
 

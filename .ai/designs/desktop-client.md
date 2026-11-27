@@ -114,7 +114,7 @@ autosync is holding back. An account is `{auth_url, user_id, name, expires_ms}`.
 
 | Event | Data |
 | --- | --- |
-| `activity` | `{workspace, kind (sync, submit, clone), phase, progress, message}` |
+| `activity` | `{workspace, kind (sync, submit, clone), phase, progress, message, transfer}`. `transfer` is `{direction (up, down), bytes_done, bytes_total, rate, elapsed_ms}` once liblore has counted bytes: `rate` is bytes per second over the last 3 s while running, and the average on `finished`. Running events come at most every 250 ms, or when the file count changes |
 | `workspaces` | The `status` workspaces list, after any change |
 | `login` | `{remote, phase (waiting, done, failed), url, code, message}` |
 | `locks` | `{workspace}`: someone locked or unlocked something; read `locks` and `files` again |
@@ -232,7 +232,10 @@ or submit finishing.
 - **Workspace bar:** branch, revision, AHEAD, BEHIND or OFFLINE, LOCK ON EDIT, SIGN IN when
   signed out, progress, AUTO and SYNC. AUTO shows the autosync mode (OFF, 5M, ON CHANGE) and
   opens a popup with the mode, the interval in minutes, and LOCK BINARY FILES ON FIRST EDIT.
-  Autosync's warning shows under the bar.
+  Autosync's warning shows under the bar. While a sync, submit or clone moves bytes, a line
+  under the bar shows the direction, speed, bytes done of the total and the time left; once
+  it ends, the bar keeps the last transfer's size, time and average speed. A sync counts the
+  bytes of the files it writes, so files liblore restores from its local cache count too.
 - **Notices** from the service show as dismissable lines under the header, and the newest one
   and any autosync warnings go in the tray tooltip. UHDK has no OS notifications.
 - **FILES:** breadcrumbs with UP and REFRESH, LOCK and UNLOCK for the chosen files (ctrl- or
