@@ -220,8 +220,13 @@ or submit finishing.
 
 - **Sidebar:** workspaces with their sync state and change count, ADD, FORGET, then the
   branches.
-- **ADD:** open an existing working copy (CHOOSE FOLDER), or clone: a SERVER with SIGN IN and
-  LIST, a repository from the list, INTO a folder, CLONE.
+- **ADD:** shown on first run, with nothing to configure beforehand. It asks which server
+  first: the address as typed (`lore.example.com`, `host:port`, the forge's `https://` address
+  or a `lore(s)://` remote) becomes `lores://host:41337`, or `lore://` for a loopback host.
+  CONNECT signs in unless a sign-in for that host is kept, then lists the repositories. The
+  server is kept in `server` beside `desktop.toml`, and the panel then shows it with CHANGE,
+  SIGN IN (AGAIN) and LIST. Below: open an existing working copy (CHOOSE FOLDER), or a
+  repository from the list, INTO a folder, CLONE.
 - **Sign-in:** a banner with the device code, OPEN (the forge's device page, also opened
   automatically) and COPY CODE.
 - **Workspace bar:** branch, revision, AHEAD, BEHIND or OFFLINE, LOCK ON EDIT, SIGN IN when

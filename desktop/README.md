@@ -9,13 +9,9 @@ to. The design is in [.ai/designs/desktop-client.md](../.ai/designs/desktop-clie
 | `forge-service` | The client service: does the Lore work and runs policies (Rust) |
 | `forge-tui` | A terminal frontend. Not written yet |
 
-**Milestone 1:** the service syncs nothing yet. It simulates sync for the workspaces listed in
-its `desktop.toml`. liblore comes in milestone 2.
-
-The window is a repository explorer: workspaces and branches on the left, and three tabs:
-FILES (folder tree, file list, details and history of the selected file), GRAPH (the revision
-graph) and TREE (branches, their revisions and each revision's changes). Until the service can
-report repositories, all three show a built-in **sample repository**, labelled SAMPLE DATA.
+On first run the window asks which Lore server you work on (for example
+`lore.example.com`), signs you in through the forge in your browser, and lists the
+repositories you can clone. Nothing needs configuring first.
 
 ## Build and run
 
@@ -45,15 +41,16 @@ The service keeps its socket, `desktop.toml` and `service.log` in:
 Set `LORE_FORGE_DESKTOP_DIR` to use one directory instead. A Unix socket path must stay under
 about 100 bytes, so keep that directory's path short.
 
-Workspaces, until the GUI can add them:
+The GUI keeps the server you chose in `server` in the same directory. Workspaces are added
+from the window; the service records them in `desktop.toml`:
 
 ```toml
 # desktop.toml
 [[workspace]]
 name = "my-game"
 path = "/Users/me/lore/my-game"
-remote = "lore://localhost:41337/me/my-game"
-autosync = "off"   # off, interval or on_change; not acted on yet
+remote = "lores://lore.example.com:41337/me/my-game"
+autosync = "off"   # off, interval or on_change
 ```
 
 ## Self-test
@@ -84,7 +81,7 @@ Platform limits come from UHDK:
 
 | Path | Contents |
 | --- | --- |
-| `gui/src/` | The GUI: frame loop, sidebar and service handling (`main.cpp`), the explorer tabs (`explorer.cpp`), the sample repository (`sample_repo.cpp`), protocol client, platform glue, the pixel-art theme and icons (`theme.cpp`), the compiled-in font and licences (`embedded.cpp`) |
+| `gui/src/` | The GUI: frame loop, sidebar and service handling (`main.cpp`), the explorer tabs (`explorer.cpp`), protocol client, platform glue, the pixel-art theme and icons (`theme.cpp`), the compiled-in font and licences (`embedded.cpp`) |
 | `gui/uhdk_imgui/` | UHDK's ImGui platform backend, copied from UHDK's examples |
 | `protocol/` | Message types and socket location; the reference the C++ client follows |
 | `service/` | The client service |
