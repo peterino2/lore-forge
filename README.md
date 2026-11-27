@@ -103,3 +103,9 @@ SMOKE=1 scripts/e2e-lore.sh    # one login, create and push only
 ```
 
 Set `LORE_BIN_DIR` to test against another Lore build.
+
+## Licence
+
+lore-forge is released under the [MIT licence](LICENSE). Vendored code in `desktop/vendor/`
+(UHDK, Dear ImGui, the VGA font) and the font in `crates/forge-web/assets/` keep their own
+licences, in the files beside them.

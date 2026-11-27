@@ -411,8 +411,9 @@ Found while building:
 | `lore-forge-desktop-linux-x86_64.tar.gz` | `forge-desktop`, `forge-service`, `liblore.so` |
 | `lore-forge-desktop-windows-x86_64.zip` | `forge-desktop.exe`, `forge-service.exe`, `lore.dll` |
 
-Each also holds Lore's MIT licence and third-party notices, and a `README.txt`. Beside them,
-`SHA256SUMS` and a one-line `BUILD` (commit, Lore version, date).
+Each also holds lore-forge's `LICENSE` (as `LICENSE.txt`), Lore's MIT licence and
+third-party notices, and a `README.txt`. Beside them, `SHA256SUMS` and a one-line `BUILD`
+(commit, Lore version, date).
 
 - The GUI is built with `zig build -Doptimize=ReleaseSafe -Dservice=false`; Windows' `.pdb`
   is left out.

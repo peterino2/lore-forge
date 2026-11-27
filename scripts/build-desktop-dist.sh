@@ -13,8 +13,8 @@
 #   BUILD                                      one line: commit, Lore version, build date
 #
 # Each archive unpacks to one directory holding the three programs side by side (the GUI starts
-# the service beside it, which loads liblore beside itself), Lore's licence and notices, and a
-# README.txt.
+# the service beside it, which loads liblore beside itself), lore-forge's licence, Lore's licence
+# and notices, and a README.txt.
 #
 # Everything is cross-compiled with Zig, so one Linux machine builds both:
 #   - the GUI with `zig build -Dtarget=...`;
@@ -106,6 +106,7 @@ package() {
   cp "$WORK/gui-$zig_target/bin/forge-desktop$exe" "$stage/"
   cp "$DESKTOP/target/$rust_target/release/forge-service$exe" "$stage/"
   cp "$lib_dir/$library" "$stage/"
+  install -m 644 "$ROOT/LICENSE" "$stage/LICENSE.txt"
   install -m 644 "$LORE_DIR/LICENSE.txt" "$stage/LORE-LICENSE.txt"
   install -m 644 "$LORE_DIR/THIRD-PARTY-NOTICES.txt" "$stage/LORE-THIRD-PARTY-NOTICES.txt"
   readme "$name" "$exe" "$library" >"$stage/README.txt"
@@ -134,8 +135,9 @@ $library from beside itself.
 Run forge-desktop. The service keeps its desktop.toml (the workspaces it syncs) and its
 service.log in ~/.config/lore-forge/ on Linux and %APPDATA%\lore-forge\ on Windows.
 
-forge-desktop --licenses prints the licences of what it compiles in. Lore is MIT-licensed:
-see LORE-LICENSE.txt and LORE-THIRD-PARTY-NOTICES.txt.
+lore-forge is MIT-licensed: see LICENSE.txt. forge-desktop --licenses prints the licences of
+what it compiles in. Lore is MIT-licensed too: see LORE-LICENSE.txt and
+LORE-THIRD-PARTY-NOTICES.txt.
 EOF
   case "$name" in
     *linux*) cat <<'EOF'
