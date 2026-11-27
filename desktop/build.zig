@@ -17,6 +17,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const native = target.query.isNative();
     const with_service = b.option(bool, "service", "Build forge-service with Cargo (default: when building for the host)") orelse native;
+    const strip = b.option(bool, "strip", "Leave debug info out of forge-desktop (default: per optimize mode)");
 
     const uhdk = b.dependency("uhdk", .{ .target = target, .optimize = optimize });
 
@@ -25,6 +26,7 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{
             .target = target,
             .optimize = optimize,
+            .strip = strip,
             .link_libc = true,
             .link_libcpp = true,
         }),

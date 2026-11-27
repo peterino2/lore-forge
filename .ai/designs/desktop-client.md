@@ -415,8 +415,12 @@ Each also holds lore-forge's `LICENSE` (as `LICENSE.txt`), Lore's MIT licence an
 third-party notices, and a `README.txt`. Beside them, `SHA256SUMS` and a one-line `BUILD`
 (commit, Lore version, date).
 
-- The GUI is built with `zig build -Doptimize=ReleaseSafe -Dservice=false`; Windows' `.pdb`
-  is left out.
+- The GUI is built with `zig build -Doptimize=ReleaseSafe -Dstrip=true -Dservice=false`;
+  Windows' `.pdb` is left out.
+- Nothing from the build machine is left in the binaries: the GUI carries no debug info, and
+  the service is built with `--remap-path-prefix`, so its panic locations read `/cargo/...` and
+  `/lore-forge/...` rather than the builder's home directory (checked with `strings`,
+  2026-11-27).
 - The service is built with Cargo for each target, linked by `zig cc` through wrappers the
   script writes: on Linux against glibc 2.39 (liblore's own floor) and the standard
   `/lib64` loader rather than the build machine's, on Windows as described under

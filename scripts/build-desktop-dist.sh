@@ -79,7 +79,10 @@ chmod +x "$WORK/bin/"*
 
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$WORK/bin/cc-linux"
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$WORK/bin/cc-windows"
-export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$WORK/bin/dlltool"
+# Panic locations name source files; keep the build machine's paths (and user name) out of them.
+REMAP="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup --remap-path-prefix=$ROOT=/lore-forge --remap-path-prefix=$(cd "$ROOT" && pwd -P)=/lore-forge"
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="$REMAP"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C dlltool=$WORK/bin/dlltool $REMAP"
 
 LORE_VERSION=$(awk '$1 == "version" { print $2 }' "$ROOT/lore.lock")
 LORE_DIR="$("$ROOT/scripts/fetch-lore.sh")" # Lore's licence files
@@ -92,7 +95,7 @@ package() {
   local stage="$WORK/$name" lib_dir
 
   say "$name: GUI (zig build -Dtarget=$zig_target)"
-  (cd "$DESKTOP" && zig build -Dtarget="$zig_target" -Doptimize=ReleaseSafe -Dservice=false \
+  (cd "$DESKTOP" && zig build -Dtarget="$zig_target" -Doptimize=ReleaseSafe -Dstrip=true -Dservice=false \
     --prefix "$WORK/gui-$zig_target")
 
   say "$name: service (cargo --target $rust_target)"
