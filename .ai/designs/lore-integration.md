@@ -1,6 +1,6 @@
 # Lore integration
 
-Status: phase 1 integration verified end to end. Last updated 2026-11-25.
+Status: phase 1 integration verified end to end. Last updated 2026-12-03.
 
 Facts here were checked against Lore's `main` at commit `6b12f00` (2026-11-25), workspace
 version `0.14.1-nightly`, and the release-specific facts against the v0.14.0 release, which
@@ -197,6 +197,10 @@ verify:
 - `lore repository create`, `commit`, `push` and `clone` work with exchanged
   repository-scoped tokens, and the token Lore stores carries the `resources` claim.
 - `lore repository list` is answered by the registry's `RepositoryList`.
+- A repository created from lore-forge's `/new` page, with a token lore-forge minted (no
+  `sid`, no `resources`), is registered through the registry, listed by the CLI, cloned and
+  pushed to, and keeps the default branch name it was given. A second create of the same name
+  and a create in another user's namespace are refused.
 - `lore auth info` resolves the user's display name through `UserService`.
   `--with-access-token` prints the stored repository token, whose payload the test checks.
   (`--with-claims` exists on `main` but not in v0.14.0.)
@@ -213,6 +217,27 @@ verify:
   `NOT_FOUND` is reported by `loreserver` as `FAILED_PRECONDITION` "A required Auth entity was
   not found"; `PERMISSION_DENIED` and an exchange `invalid_target` both show as "Not
   authorized to access repository".
+
+## Creating repositories
+
+Read in Lore's source at the v0.14.0 tag (`lore-server/src/grpc/repository/v1/repository_create.rs`,
+`lore-transport/src/grpc/repository_client.rs`):
+
+- `lore repository create` calls `lore.repository.v1.RepositoryService.RepositoryCreate` with
+  the **login token**, not a repository-scoped one; the repository does not exist yet.
+- The caller chooses the repository ID and the default branch ID (16 bytes each; an all-zero
+  repository ID is refused) and the default branch name.
+- `creator`, when unset or empty, becomes the token's identity. Setting it to someone else
+  needs a permission lore-forge does not grant, so lore-forge leaves it unset.
+- `loreserver` checks the field lengths (names 1000 bytes, description 64 KiB), the name rule,
+  that a name which is an ID matches the ID, and whether the ID or name exists already (a
+  repeat of the same ID and name succeeds). Only then does it call the registry, forwarding
+  the caller's `authorization` header, and stop if the registry refuses. After that it stores
+  the metadata, the default branch and the name mapping, in that order.
+- Neither the handler nor its service makes a permission check of its own beyond the request
+  layer verifying the token: the registry is the only gate. With neither `user_url` nor
+  `auth_url` configured there is no registry (`RepositoryRegistry::Unregistered`) and any
+  authenticated caller may create; the web UI reports a create that left no registration.
 
 ## Release binaries
 
@@ -272,8 +297,6 @@ and confirmed by `scripts/e2e-lore.sh` against the v0.14.0 release:
 - Whether identical content is deduplicated across repositories or only within one.
 - Whether `NotificationService.Subscribe` is reachable by an external subscriber in the default
   `local` mode, and what permission it needs.
-- What `loreserver` itself checks on repository create beyond asking the registry, other than
-  the error mapping above.
 - How stable `ThinClientService` is between releases.
 - Whether a TreeNode in a linked repository can be read with a token for the parent
   repository, or needs one for the linked repository.

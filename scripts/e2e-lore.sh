@@ -11,7 +11,8 @@
 # It checks the whole phase 1 path: first-run setup, a device login approved in the browser
 # flow, repository create through the registry, push and clone with repository-scoped tokens,
 # name lookup through UserService, refusals for a second user, a login with an API token, a
-# service account logging in with client credentials before and after a grant, and logout.
+# service account logging in with client credentials before and after a grant, the repository
+# browser, a repository created in the web UI, and logout.
 #
 # LORE_PORT (default 41337) moves loreserver's QUIC and gRPC port, and its HTTP port to
 # LORE_PORT+2, so the test can run beside a deployment started by scripts/start.sh; FORGE_PORT
@@ -399,6 +400,35 @@ for path in /alice/demo /alice/demo/graph "$SECOND"; do
   status=$(curl -s -o /dev/null -w '%{http_code}' -b "$BOB_JAR" "$FORGE$path")
   [ "$status" = 404 ] || fail "bob got $status for $path"
 done
+
+step "alice: creates alice/web in the web UI, then clones and pushes to it with the CLI"
+# lore-forge asks loreserver to create it with a token of its own, which loreserver forwards
+# to the registry, as it does the CLI's.
+alice_post /new owner=alice name=web branch=trunk >"$WORK/new.html"
+grep -q 'Created.' "$WORK/new.html" && grep -q 'Nothing pushed yet' "$WORK/new.html" \
+  || { cat "$WORK/new.html" >&2; fail "the web create did not land on the new, empty repository"; }
+"$LORE" repository list "$LORE_REMOTE" >"$WORK/list-web.log" 2>&1
+grep -q "alice/web" "$WORK/list-web.log" || fail "alice/web not listed"
+(
+  cd "$WORK"
+  "$LORE" clone "$LORE_REMOTE/alice/web" web-clone
+  cd web-clone
+  echo web >w.txt
+  "$LORE" stage w.txt
+  "$LORE" commit "From the web"
+  "$LORE" push
+) >"$WORK/web.log" 2>&1 || { cat "$WORK/web.log" >&2; fail "could not clone and push alice/web"; }
+page "$JAR" /alice/web | grep -q '>w.txt<' || fail "alice/web does not show the pushed file"
+page "$JAR" /alice/web/graph | grep -q '>trunk<' || fail "alice/web's default branch is not trunk"
+web_create() { # cookies owner name: the status of a create from the web UI, the page in $WORK/web-create.html
+  curl -s -o "$WORK/web-create.html" -w '%{http_code}' -b "$1" -c "$1" -H "Origin: $FORGE" \
+    --data-urlencode "csrf=$(csrf "$1")" --data-urlencode "owner=$2" --data-urlencode "name=$3" \
+    --data-urlencode branch=main "$FORGE/new"
+}
+[ "$(web_create "$JAR" alice web)" = 422 ] && grep -q 'already exists' "$WORK/web-create.html" \
+  || fail "a second alice/web was not refused"
+[ "$(web_create "$BOB_JAR" alice stolen)" = 422 ] && grep -q 'you may not do this' "$WORK/web-create.html" \
+  || fail "bob created alice/stolen in the web UI"
 
 if [ -z "${NO_DESKTOP:-}" ]; then
   step "desktop: forge-service signs in, clones, submits and syncs through liblore"

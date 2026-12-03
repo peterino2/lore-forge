@@ -109,5 +109,3 @@ tokens Lore verifies, per-repository permissions, and a self-hosted forge UI on 
 - **UHDK:** the owner's desktop library (a sibling checkout, `../uhdk-internal`), vendored into
   `desktop/vendor/`. Update it only as [desktop/vendor/README.md](desktop/vendor/README.md)
   describes; never edit the vendored copy.
-- **piki:** the owner's Go project (a sibling checkout, `../piki`) is the reference for the
-  account system. Its `agents/data-auth-services.md` maps the auth code.

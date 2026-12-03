@@ -1,7 +1,7 @@
 # Forge features
 
 Status: the repository browser (phase 2) is built; locks and the rest are design only. Last
-updated 2026-11-25.
+updated 2026-12-03.
 
 These are phases 2 to 5 and are designed in less detail than identity. Each section says what
 Lore provides for it; see [lore-integration.md](lore-integration.md) for what was verified.
@@ -11,6 +11,9 @@ Lore provides for it; see [lore-integration.md](lore-integration.md) for what wa
 Built, with the desktop explorer's three tabs (`crates/forge-web/src/pages/browse.rs`):
 
 - **Repository list** per owner, and a dashboard of the repositories a user can reach.
+- **New repository** (`/new`): owner, name and default branch, created in `loreserver` as the
+  user through the registry, like `lore repository create`. A description is not asked for yet,
+  since no page shows one.
 - **FILES:** directory listings at a branch tip or any revision, each entry with the revision
   that last changed it; file views with line numbers. Text up to 512 KiB is shown; binary
   files are named as such.

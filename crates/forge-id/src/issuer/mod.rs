@@ -323,7 +323,29 @@ impl Issuer {
         Ok(claims)
     }
 
-    fn mint(&self, user: &User, sid: &str, scope: &str, exp: i64, resources: Option<Vec<ResourceGrant>>) -> String {
+    /// [`Issuer::verify_live`], also accepting the short-lived tokens lore-forge mints for its
+    /// own calls to `loreserver` ([`Issuer::browse_token`], [`Issuer::create_token`]), which no
+    /// login backs, as long as the account is enabled. For the directory and registry, which
+    /// `loreserver` calls with whatever token it was given. Never for the token exchange: those
+    /// tokens must not become longer-lived ones.
+    pub async fn verify_caller(&self, token: &str) -> Result<Claims, LiveError> {
+        let claims = self.verify_token(token)?;
+        if claims.sid.is_some() {
+            return self.verify_live(token).await;
+        }
+        let enabled: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM users WHERE id = ? AND disabled = 0")
+            .bind(&claims.sub)
+            .fetch_optional(&self.pool)
+            .await?;
+        if enabled.is_none() {
+            return Err(VerifyError::LoginEnded.into());
+        }
+        Ok(claims)
+    }
+
+    /// Signs a token for `user`. `sid` names the CLI login behind it; tokens lore-forge mints
+    /// for its own calls to `loreserver` have none.
+    fn mint(&self, user: &User, sid: Option<&str>, scope: &str, exp: i64, resources: Option<Vec<ResourceGrant>>) -> String {
         let now = forge_store::now();
         let claims = Claims {
             iss: self.config.issuer.clone(),
@@ -334,7 +356,7 @@ impl Issuer {
             jti: crate::crypto::b64url(crate::crypto::random_bytes::<16>()),
             client_id: self.config.client_id.clone(),
             identity: user.id.clone(),
-            sid: Some(sid.to_owned()),
+            sid: sid.map(str::to_owned),
             scope: (!scope.is_empty()).then(|| scope.to_owned()),
             name: Some(user.display_name.clone()),
             preferred_username: Some(user.username.clone()),

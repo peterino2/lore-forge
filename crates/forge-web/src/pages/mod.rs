@@ -7,6 +7,7 @@ pub mod browse;
 pub mod downloads;
 pub mod graph;
 pub mod home;
+pub mod new_repo;
 pub mod orgs;
 pub mod repos;
 pub mod service_accounts;

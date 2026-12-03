@@ -1,5 +1,5 @@
-//! Signup invite keys, as in piki: a named key with a maximum number of uses and an active
-//! flag, recording who used it.
+//! Signup invite keys: a named key with a maximum number of uses and an active flag,
+//! recording who used it.
 
 use forge_store::SqlitePool;
 use forge_store::sqlx;

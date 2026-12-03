@@ -202,7 +202,8 @@ pub async fn owner(State(state): State<AppState>, viewer: Viewer, Path(name): Pa
                 (done.notice().render())
                 (super::home::repo_table(&repos, if own { "No repositories yet." } else { "No repositories you can see." }))
                 @if own {
-                    p.muted { "New repository: " code { "lore repository create " (remote) "/" (name) "/<name>" } }
+                    div.actions { a.btn.primary href="/new" { "New repository" } }
+                    p.muted { "Or from the CLI: " code { "lore repository create " (remote) "/" (name) "/<name>" } }
                 }
             })
         }
@@ -217,7 +218,8 @@ pub async fn owner(State(state): State<AppState>, viewer: Viewer, Path(name): Pa
             layout(&viewer, &m, Tab::Repos, done.notice(), html! {
                 (super::home::repo_table(&repos, "No repositories you can see."))
                 @if can_create {
-                    p.muted { "New repository: " code { "lore repository create " (remote) "/" (name) "/<name>" } }
+                    div.actions { a.btn.primary href={ "/new?owner=" (name) } { "New repository" } }
+                    p.muted { "Or from the CLI: " code { "lore repository create " (remote) "/" (name) "/<name>" } }
                 }
             })
         }

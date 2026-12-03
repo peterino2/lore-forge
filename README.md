@@ -8,8 +8,21 @@ clients log in through lore-forge, which signs tokens scoped to one repository a
 permissions it manages. Repository data still flows directly between Lore clients and
 `loreserver`.
 
-**Status:** early. `lore auth login`, repository create, push, clone and listing work end to end
-against Lore 0.14. Provider sign-in, invites and the forge UI are still to come. The design is in
+![A repository's ACCESS tab in the lore-forge web UI: a writer grant for one user, the form to grant a user, team or service account a role preset with optional extra actions, and the table of presets](docs/screenshots/web-repository-access.png)
+
+*Per-repository access in the web UI. Each grant is a role preset, with extra Lore actions
+under ADVANCED.*
+
+**Status:** early. Working end to end against Lore 0.14:
+
+- `lore auth login` through lore-forge, including API-key and service-account logins for CI;
+- accounts, invites, organisations, teams, and per-repository grants;
+- a read-only repository browser (files, branch graph, tree, revisions with diffs);
+- creating repositories from the web UI or the CLI;
+- the [desktop client](desktop/README.md) on macOS.
+
+GitHub, Discord and Google sign-in is built but so far tested only against a fake provider.
+Change requests, reviews and the activity feed are still to come. The design is in
 [.ai/designs/](.ai/designs/architecture-overview.md).
 
 ## Starting a deployment
@@ -89,6 +102,10 @@ asks for it until you choose **Always Allow**.
 
 [desktop/](desktop/README.md) holds a tray application and the per-user service it talks to.
 It builds with Zig and Cargo, separately from the server.
+
+![The desktop client syncing a workspace: download speed and time left, file progress, and the FILES, GRAPH, TREE, CHANGES and LOCKS tabs](docs/screenshots/desktop-client.png)
+
+*The desktop client cloning a 5.5 GB workspace.*
 
 `scripts/build-desktop-dist.sh` cross-compiles it for Linux and Windows and packs an archive
 for each into `run/downloads/`, which lore-forge offers to signed-in users at `/download`. Both

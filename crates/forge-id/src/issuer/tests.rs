@@ -387,3 +387,27 @@ async fn a_service_account_logs_in_with_client_credentials() {
     api_tokens::revoke(fx.pool(), &ci.id, &new.token.id, &fx.alice.id).await.unwrap();
     assert_eq!(fx.exchange(access, &[&resource(&repo.id)]).await.unwrap_err().error, "invalid_grant");
 }
+
+#[tokio::test]
+async fn create_tokens_reach_the_registry_but_not_the_exchange() {
+    let fx = fixture().await;
+    let repo = forge_access::repos::register(fx.pool(), &fx.alice.id, &[7; 16], "alice/game").await.unwrap();
+    let token = fx.issuer.create_token(&fx.alice);
+    let claims = fx.issuer.verify_token(&token).unwrap();
+    assert_eq!(claims.identity, fx.alice.id);
+    assert!(claims.sid.is_none() && !claims.is_scoped());
+    assert!(claims.exp - claims.iat <= 60);
+
+    // The directory takes it; nothing that needs a live login does.
+    assert_eq!(fx.issuer.verify_caller(&token).await.unwrap().sub, fx.alice.id);
+    assert!(fx.issuer.verify_live(&token).await.is_err());
+    assert_eq!(fx.exchange(&token, &[&resource(&repo.id)]).await.unwrap_err().error, "invalid_grant");
+
+    // A login token still passes, and a disabled account's tokens do not.
+    let login = fx.login().await;
+    let login_token = login["access_token"].as_str().unwrap();
+    fx.issuer.verify_caller(login_token).await.unwrap();
+    sqlx::query("UPDATE users SET disabled = 1 WHERE id = ?").bind(&fx.alice.id).execute(fx.pool()).await.unwrap();
+    assert!(fx.issuer.verify_caller(&token).await.is_err());
+    assert!(fx.issuer.verify_caller(login_token).await.is_err());
+}

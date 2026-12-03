@@ -1,4 +1,5 @@
-//! Reads repositories from `loreserver` for the web UI, as the browsing user.
+//! Reads repositories from `loreserver` for the web UI, as the browsing user, and creates
+//! them ([`Lore::create_repository`]).
 //!
 //! Every call carries a repository-scoped token that the issuer minted for the viewer
 //! (`Issuer::browse_token`), so `loreserver` applies the same rule to a page view as to the
@@ -90,10 +91,74 @@ impl Lore {
         Ok(Lore { channel, http, content_url: content_url.trim_end_matches('/').to_owned() })
     }
 
+    /// Creates repository `name` (`owner/repo`) with ID `id` and a default branch, as the
+    /// user `token` names: a login token, as `lore repository create` sends. `loreserver`
+    /// asks lore-forge's registry before it stores anything, forwarding the token, so the
+    /// registry's namespace rules apply as they do to the CLI. Lore v0.14.0 sets the creator
+    /// to the token's identity when none is given, and a retry with the same ID and name
+    /// succeeds.
+    pub async fn create_repository(&self, token: &str, id: [u8; 16], name: &str, default_branch: &str) -> Result<(), CreateError> {
+        let mut request = Request::new(repository::RepositoryCreateRequest {
+            id: id.to_vec(),
+            name: name.to_owned(),
+            description: String::new(),
+            default_branch_id: crate::random_id().to_vec(),
+            default_branch_name: default_branch.to_owned(),
+            creator: None,
+        });
+        if let Ok(value) = format!("Bearer {token}").parse() {
+            request.metadata_mut().insert("authorization", value);
+        }
+        let mut client = repository::repository_service_client::RepositoryServiceClient::new(self.channel.clone());
+        client.repository_create(request).await?;
+        Ok(())
+    }
+
     /// Reads repository `repo_id` (32 hex digits) with `token`.
     pub fn repo(&self, repo_id: &str, token: String) -> Option<Repo> {
         let id: [u8; 16] = unhex(repo_id)?.try_into().ok()?;
         Some(Repo { lore: self.clone(), id, token })
+    }
+}
+
+/// A failed [`Lore::create_repository`].
+#[derive(Debug, thiserror::Error)]
+pub enum CreateError {
+    /// No answer, or one that leaves open whether the repository was made.
+    #[error("the Lore server did not answer: {0}")]
+    Unavailable(String),
+    /// The name or ID is taken.
+    #[error("{0}")]
+    AlreadyExists(String),
+    /// `loreserver` or the registry refused: the name, the namespace or the permission.
+    #[error("{0}")]
+    Refused(String),
+    #[error("the Lore server answered with an error: {0}")]
+    Other(String),
+}
+
+impl CreateError {
+    /// Whether `loreserver` answered that it did not make the repository, rather than not
+    /// answering clearly.
+    pub fn is_definite(&self) -> bool {
+        !matches!(self, CreateError::Unavailable(_))
+    }
+}
+
+impl From<tonic::Status> for CreateError {
+    fn from(status: tonic::Status) -> Self {
+        use tonic::Code;
+        let message = status.message().to_owned();
+        match status.code() {
+            Code::Unavailable | Code::DeadlineExceeded | Code::Cancelled | Code::Unknown => CreateError::Unavailable(message),
+            Code::AlreadyExists => CreateError::AlreadyExists(message),
+            // The registry's refusals, as loreserver passes them on: INVALID_ARGUMENT verbatim,
+            // PERMISSION_DENIED as itself, NOT_FOUND as FAILED_PRECONDITION.
+            Code::InvalidArgument | Code::PermissionDenied | Code::Unauthenticated | Code::FailedPrecondition | Code::NotFound => {
+                CreateError::Refused(message)
+            }
+            code => CreateError::Other(format!("{code:?}: {message}")),
+        }
     }
 }
 

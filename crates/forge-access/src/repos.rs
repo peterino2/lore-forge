@@ -83,15 +83,13 @@ async fn may_create_in(
     }
 }
 
-/// Registers the repository `loreserver` is about to create. Registering the same ID under
-/// the same name again succeeds, so a retried create does too.
-pub async fn register(
+/// The namespace of `full_name`, if the name is valid, the namespace exists and `user_id` may
+/// create repositories in it. Returns the namespace and the repository part of the name.
+async fn creatable<'a>(
     pool: &SqlitePool,
     user_id: &str,
-    id: &[u8],
-    full_name: &str,
-) -> Result<Repo, RegistryError> {
-    let id = id_from_bytes(id).ok_or(RegistryError::InvalidId)?;
+    full_name: &'a str,
+) -> Result<(NamespaceRow, &'a str), RegistryError> {
     let (owner, name) = names::split_repository_name(full_name)?;
     let namespace: NamespaceRow =
         sqlx::query_as("SELECT name, kind, user_id, org_id FROM namespaces WHERE name = ?")
@@ -102,6 +100,48 @@ pub async fn register(
     if !may_create_in(pool, user_id, &namespace).await? {
         return Err(RegistryError::PermissionDenied(namespace.name));
     }
+    Ok((namespace, name))
+}
+
+/// Checks, before asking `loreserver`, that `user_id` could create `full_name`: the checks
+/// [`register`] makes, and that no repository has the name yet. The web UI uses it to answer
+/// a form without a round trip; [`register`] still decides.
+pub async fn check_create(pool: &SqlitePool, user_id: &str, full_name: &str) -> Result<(), RegistryError> {
+    let (namespace, name) = creatable(pool, user_id, full_name).await?;
+    if find_by_name(pool, &namespace.name, name).await?.is_some() {
+        return Err(RegistryError::AlreadyExists);
+    }
+    Ok(())
+}
+
+/// The namespaces `user_id` may create repositories in: their own, then their organisations'
+/// that allow it, by name.
+pub async fn creatable_namespaces(pool: &SqlitePool, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT name FROM (
+             SELECT n.name, 0 AS rank FROM namespaces n WHERE n.kind = 'user' AND n.user_id = ?1
+             UNION ALL
+             SELECT n.name, 1 AS rank FROM namespaces n
+               JOIN orgs o ON o.id = n.org_id
+               JOIN org_members m ON m.org_id = o.id AND m.user_id = ?1
+              WHERE m.role = 'owner' OR o.members_can_create_repos = 1
+         ) ORDER BY rank, name",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Registers the repository `loreserver` is about to create. Registering the same ID under
+/// the same name again succeeds, so a retried create does too.
+pub async fn register(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &[u8],
+    full_name: &str,
+) -> Result<Repo, RegistryError> {
+    let id = id_from_bytes(id).ok_or(RegistryError::InvalidId)?;
+    let (namespace, name) = creatable(pool, user_id, full_name).await?;
     let existing: Option<Repo> =
         sqlx::query_as("SELECT id, namespace, name FROM repos WHERE id = ?")
             .bind(&id)
@@ -153,10 +193,35 @@ pub async fn unregister(pool: &SqlitePool, user_id: &str, id: &[u8]) -> Result<(
     Ok(())
 }
 
-pub async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Repo>, sqlx::Error> {
+/// Takes back the registration of repository `id`, which `user_id` registered for a create
+/// that `loreserver` then refused, so its name is free again. Only the registering user's own
+/// registration is removed, and only while nothing has been granted on it.
+pub async fn abandon(pool: &SqlitePool, user_id: &str, id: &str) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let Some(repo) = get(&mut *tx, id).await? else {
+        return Ok(false);
+    };
+    let removed = sqlx::query(
+        "DELETE FROM repos WHERE id = ? AND created_by = ?
+            AND NOT EXISTS (SELECT 1 FROM grants WHERE repo_id = repos.id)",
+    )
+    .bind(id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if removed {
+        forge_store::audit(&mut *tx, Some(user_id), "repo.abandon", &repo.full_name(), id).await?;
+    }
+    tx.commit().await?;
+    Ok(removed)
+}
+
+pub async fn get<'e>(executor: impl sqlx::SqliteExecutor<'e>, id: &str) -> Result<Option<Repo>, sqlx::Error> {
     sqlx::query_as("SELECT id, namespace, name FROM repos WHERE id = ?")
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await
 }
 
@@ -294,6 +359,45 @@ mod tests {
             register(pool, &alice, &[1, 2], "alice/x").await,
             Err(RegistryError::InvalidId)
         ));
+    }
+
+    #[tokio::test]
+    async fn create_checks_match_registration() {
+        let store = forge_store::testing::store().await;
+        let pool = store.pool();
+        let alice = fixtures::user(pool, "alice").await;
+        let bob = fixtures::user(pool, "bob").await;
+        let org = orgs::create(pool, "studio", "Studio", &alice).await.unwrap();
+        orgs::add_member(pool, &org, &bob, orgs::OrgRole::Member).await.unwrap();
+
+        check_create(pool, &alice, "alice/game").await.unwrap();
+        check_create(pool, &alice, "studio/game").await.unwrap();
+        assert!(matches!(check_create(pool, &bob, "studio/game").await, Err(RegistryError::PermissionDenied(_))));
+        assert!(matches!(check_create(pool, &bob, "nobody/game").await, Err(RegistryError::NamespaceNotFound(_))));
+        assert!(matches!(check_create(pool, &bob, "bob/.x").await, Err(RegistryError::InvalidName(_))));
+        register(pool, &alice, &id(1), "alice/game").await.unwrap();
+        assert!(matches!(check_create(pool, &alice, "alice/GAME").await, Err(RegistryError::AlreadyExists)));
+
+        assert_eq!(creatable_namespaces(pool, &alice).await.unwrap(), ["alice", "studio"]);
+        assert_eq!(creatable_namespaces(pool, &bob).await.unwrap(), ["bob"]);
+        sqlx::query("UPDATE orgs SET members_can_create_repos = 1").execute(pool).await.unwrap();
+        assert_eq!(creatable_namespaces(pool, &bob).await.unwrap(), ["bob", "studio"]);
+    }
+
+    #[tokio::test]
+    async fn abandon_removes_only_the_registrants_bare_registration() {
+        let store = forge_store::testing::store().await;
+        let pool = store.pool();
+        let alice = fixtures::user(pool, "alice").await;
+        let bob = fixtures::user(pool, "bob").await;
+        let game = register(pool, &alice, &id(1), "alice/game").await.unwrap();
+        assert!(!abandon(pool, &bob, &game.id).await.unwrap());
+        orgs::set_grant(pool, &game.id, orgs::Subject::User(&bob), Some(Preset::Reader), ActionSet::EMPTY).await.unwrap();
+        assert!(!abandon(pool, &alice, &game.id).await.unwrap());
+        let other = register(pool, &alice, &id(2), "alice/other").await.unwrap();
+        assert!(abandon(pool, &alice, &other.id).await.unwrap());
+        assert!(get(pool, &other.id).await.unwrap().is_none());
+        assert!(!abandon(pool, &alice, &other.id).await.unwrap());
     }
 
     #[tokio::test]

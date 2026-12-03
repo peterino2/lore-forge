@@ -88,8 +88,9 @@ pub async fn home(State(state): State<AppState>, viewer: Result<Viewer, Response
             }
             div {
                 (repo_table(&repos, "No repositories yet."))
+                div.actions { a.btn.primary href="/new" { "New repository" } }
                 (super::panel("Lore CLI", html! {
-                    p.muted { "Sign the CLI in through this site, then create a repository under a namespace you own." }
+                    p.muted { "Sign the CLI in through this site, then clone a repository, or create one here or with the CLI." }
                     pre { code {
                         "lore auth login " (remote) "\n"
                         "lore repository create " (remote) "/" (username) "/my-game\n"

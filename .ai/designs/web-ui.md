@@ -1,6 +1,6 @@
 # Web UI
 
-Status: phase 1 pages and the phase 2 repository browser are built. Last updated 2026-11-25.
+Status: phase 1 pages and the phase 2 repository browser are built. Last updated 2026-12-03.
 
 ## Approach
 
@@ -81,6 +81,14 @@ token carrying the browsing user's identity, and calls `loreserver` with it. Bui
 repository browser: the token carries only `read` (pages only read) and lasts one minute;
 each page view mints its own.
 
+Creating a repository at `/new` works the same way with a minute-long login token instead
+(`Issuer::create_token`): lore-forge calls `loreserver`'s `RepositoryCreate` as the user, and
+`loreserver` asks the registry, forwarding that token, exactly as for `lore repository create`.
+The page checks the name and permission first only to answer the form without a round trip.
+If `loreserver` answers that it did not create the repository after the registry recorded it,
+the page takes the registration back (`repos::abandon`), so the name is free again; when
+`loreserver` does not answer, it leaves it, since the repository may exist.
+
 - The web UI and the CLI are authorised by the same rule, enforced in the same place.
 - lore-forge holds no standing super-user credential for reading repositories.
 - The one exception is landing a change on a review-gated branch, where lore-forge uses its own
@@ -100,13 +108,14 @@ Built in phase 1:
 | `/admin`, `/admin/invites`, `/admin/repos`, `/admin/audit` | Users, invites, all repositories, audit log (admins) |
 | `/admin/settings`, `/admin/providers` | Signup mode, who creates organisations, key rotation; provider apps (owner) |
 | `/orgs`, `/orgs/<org>/members`, `/teams`, `/settings`, `/service-accounts` | Organisations |
+| `/new` | Create a repository in a namespace you may create in; `?owner=<namespace>` preselects it |
 | `/<owner>` | A user's or organisation's repositories |
 | `/<owner>/<repo>` | FILES: listing or file view; `?b=<branch>&rev=<signature>&path=<path>` |
 | `/<owner>/<repo>/graph`, `/<owner>/<repo>/tree` | GRAPH and TREE |
 | `/<owner>/<repo>/revision/<signature>` | One revision and its diffs |
 | `/<owner>/<repo>/access` | Grants, for holders of the `admin` action |
 | `/licenses` | Third-party licences |
-| `/download`, `/downloads/<file>` | The desktop client's archives, signed in only (owner, 2026-11-27): the files in `LORE_FORGE_DOWNLOADS_DIR` with size and SHA-256, served only by plain name and known type (`.tar.gz`, `.zip`, `SHA256SUMS`) |
+| `/download`, `/downloads/<file>` | The desktop client's archives, signed in only (owner, 2026-11-27): the files in `LORE_FORGE_DOWNLOADS_DIR` with size and SHA-256, served only by plain name and known type (`.tar.gz`, `.zip`, `SHA256SUMS`); the page links to the source at git.peterino.com |
 | `/api/v1/user`, `/api/v1/repos` | JSON API, API tokens with the `api` scope |
 
 Planned:

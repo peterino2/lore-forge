@@ -54,6 +54,9 @@ pub struct Where {
     b: Option<String>,
     rev: Option<String>,
     path: Option<String>,
+    /// Set by [`super::done`], as after creating the repository.
+    #[serde(flatten)]
+    done: super::Done,
 }
 
 impl Where {
@@ -252,11 +255,11 @@ fn bar(state: &AppState, browse: &Browse, page: &str, pinned: Option<&[u8]>) -> 
     }
 }
 
-/// The page for a repository with no revisions yet.
-fn empty(state: &AppState, viewer: &Viewer, browse: &Browse, tab: Tab) -> Response {
+/// The page for a repository with no revisions yet, where a new repository is shown.
+fn empty(state: &AppState, viewer: &Viewer, browse: &Browse, tab: Tab, at: &Where) -> Response {
     let remote = super::lore_remote(state);
     let full = browse.loaded.repo.full_name();
-    repos::layout(viewer, &browse.loaded, tab, super::Notice::None, html! {
+    repos::layout(viewer, &browse.loaded, tab, at.done.notice(), html! {
         h2 { "Nothing pushed yet" }
         p { "Commit and push from a workspace:" }
         pre { code { "lore clone " (remote) "/" (full) "\ncd " (browse.loaded.repo.name) "\nlore commit -m \"First revision\"\nlore push" } }
@@ -274,7 +277,7 @@ pub async fn files(State(state): State<AppState>, viewer: Viewer, Path((owner, n
     let revision = match (&pinned, browse.branch()) {
         (Some(signature), _) => signature.clone(),
         (None, Some(branch)) if !branch.is_empty() => branch.latest.clone(),
-        _ => return empty(&state, &viewer, &browse, Tab::Files),
+        _ => return empty(&state, &viewer, &browse, Tab::Files, &at),
     };
     let path = at.path();
     let read = At::Revision(revision.clone());
@@ -426,7 +429,7 @@ pub async fn graph_page(State(state): State<AppState>, viewer: Viewer, Path((own
         Err(response) => return response,
     };
     if browse.branches.iter().all(Branch::is_empty) {
-        return empty(&state, &viewer, &browse, Tab::Graph);
+        return empty(&state, &viewer, &browse, Tab::Graph, &at);
     }
     let mut signatures = Vec::new();
     let mut seen = HashSet::new();

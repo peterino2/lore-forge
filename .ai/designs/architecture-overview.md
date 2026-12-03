@@ -2,7 +2,7 @@
 
 Status: phase 1 walking skeleton built and verified against a real `loreserver`; a first
 production deployment (Linux, systemd, Caddy, TLS, backups) is written but not yet run on
-Linux. Last updated 2026-11-26.
+Linux. Last updated 2026-12-03.
 
 ## What lore-forge is
 
@@ -102,7 +102,7 @@ never needs Zig. See [desktop-client.md](desktop-client.md).
 | Scope | Full forge, built in phases with identity first | Owner |
 | UI | Server-rendered from the Rust binary | Owner |
 | Second factor | None required. "2FA" in the original brief meant sign-in through GitHub, Discord or Google | Owner |
-| Account model | Follow piki: local accounts, signup toggle, invite keys, explicit provider linking | Owner |
+| Account model | Local accounts, signup toggle, invite keys, explicit provider linking | Owner |
 | Database | SQLite | Owner |
 | Repository layout | GitHub-style user and organisation namespaces | Owner |
 | Permission UI | Role presets, with an advanced per-action view | Owner |
@@ -152,6 +152,8 @@ never needs Zig. See [desktop-client.md](desktop-client.md).
      diffs, read from `loreserver` as the viewer. Verified by unit tests against an in-process
      fake and by `scripts/e2e-lore.sh` against the Lore v0.14.0 release, including a branch and
      a merge.
+   - **Done:** creating a repository from the web UI (`/new`), through `loreserver` and the
+     registry; in the e2e test.
    - **Remaining:** history paging, downloads, locks, activity feed.
 3. **Collaboration.** Branch-based change requests, reviews, comments, gated landing.
 4. **Integrations.** Webhooks, Discord notifications, CI status checks, API tokens for CI.

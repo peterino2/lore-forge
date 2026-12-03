@@ -1,4 +1,4 @@
-//! API tokens, as in piki: named, stored hashed, with scopes and an optional expiry.
+//! API tokens: named, stored hashed, with scopes and an optional expiry.
 //!
 //! A token with the `lore` scope signs the Lore CLI in without a browser: through token
 //! exchange with the API-key subject type, or as a service account's client secret. One

@@ -128,6 +128,9 @@ fn size(bytes: u64) -> String {
     }
 }
 
+/// Where the desktop client's source lives, linked from its page.
+const SOURCE_URL: &str = "https://git.peterino.com/peterino/lore-forge";
+
 pub async fn page_handler(State(state): State<AppState>, viewer: Viewer) -> Response {
     let listing = match state.downloads() {
         Some(dir) => match list(dir).await {
@@ -160,6 +163,10 @@ pub async fn page_handler(State(state): State<AppState>, viewer: Viewer) -> Resp
         (panel("Workspaces", html! {
             p.muted { "A workspace's remote names this server's Lore endpoint and the repository:" }
             pre { code { (remote) "/" (viewer.session.user.username) "/my-game" } }
+        }))
+        (panel("Source", html! {
+            p.muted { "The desktop client is part of lore-forge. Its source, issues and build instructions:" }
+            div.actions { a.btn href=(SOURCE_URL) rel="noopener" { "lore-forge on git.peterino.com" } }
         }))
     })
 }

@@ -86,7 +86,9 @@ impl Directory {
     }
 
     /// The caller, from the `authorization: Bearer` metadata. Accepts login tokens and
-    /// repository-scoped tokens, since `loreserver` forwards either.
+    /// repository-scoped tokens, since `loreserver` forwards either, including those
+    /// lore-forge minted for its own calls to `loreserver`, such as a repository created from
+    /// the web UI.
     async fn caller<T>(&self, request: &Request<T>) -> Result<Claims, Status> {
         let token = request
             .metadata()
@@ -96,7 +98,7 @@ impl Directory {
                 value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))
             })
             .ok_or_else(|| Status::unauthenticated("a bearer token is required"))?;
-        match self.issuer.verify_live(token.trim()).await {
+        match self.issuer.verify_caller(token.trim()).await {
             Ok(claims) => Ok(claims),
             Err(LiveError::Invalid(error)) => {
                 tracing::debug!("directory refused a token: {error}");
@@ -213,6 +215,16 @@ impl RepositoryRegistryService for Directory {
             .await
             .map_err(registry_status)?;
         Ok(Response::new(proto::RepositoryUnregisterResponse {}))
+    }
+}
+
+/// A new random 16-byte ID for a repository or branch, never all zeros, which Lore refuses.
+pub fn random_id() -> [u8; 16] {
+    loop {
+        let id = forge_id::crypto::random_bytes::<16>();
+        if id.iter().any(|byte| *byte != 0) {
+            return id;
+        }
     }
 }
 

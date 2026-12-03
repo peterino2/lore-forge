@@ -1,5 +1,4 @@
-//! Browser sessions, as in piki: a random token in an `HttpOnly` cookie, stored only as a
-//! hash.
+//! Browser sessions: a random token in an `HttpOnly` cookie, stored only as a hash.
 
 use forge_store::SqlitePool;
 use forge_store::sqlx;

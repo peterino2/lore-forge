@@ -1,7 +1,7 @@
 # Token issuer
 
 Status: phase 1 built (`crates/forge-id/src/issuer/`); every grant below is exercised against
-the Lore v0.14.0 release by `scripts/e2e-lore.sh`. Last updated 2026-11-25.
+the Lore v0.14.0 release by `scripts/e2e-lore.sh`. Last updated 2026-12-03.
 
 lore-forge is the OpenID Connect issuer that `loreserver` trusts. This document covers what it
 must serve. The requirements come from Lore; see [lore-integration.md](lore-integration.md).
@@ -62,7 +62,7 @@ A JWT access token (`typ: at+jwt`) identifying the user.
 | `aud` | The `loreserver` deployment URL |
 | `identity` | The identity Lore records in history (see below) |
 | `root_domains` | Hosts the token may be sent to: the `loreserver` host and lore-forge's own. Always set, because the CLI sends tokens to lore-forge's user directory too |
-| `sid` | The CLI login the token belongs to; lets exchange refuse tokens of an ended login |
+| `sid` | The CLI login the token belongs to; lets exchange refuse tokens of an ended login. Absent on the web UI's own tokens (below) |
 | `client_id`, `jti`, `scope` | As RFC 9068 describes |
 | `name`, `preferred_username` | For display |
 | `exp`, `iat` | Short lifetime; renewed by refresh |
@@ -137,6 +137,16 @@ through Lore's `UserService`. See [accounts-and-sign-in.md](accounts-and-sign-in
 `loreserver` as the viewer: the viewer's identity, one `resources` entry for that repository
 with only `read`, a one-minute lifetime, no `sid`. It is never handed to the browser. It is
 refused when the viewer's grants do not include `read`.
+
+`Issuer::create_token` mints the token the `/new` page creates a repository with: a login
+token like the CLI's (no `resources`), the viewer's identity, a one-minute lifetime, no
+`sid`. `loreserver` forwards it to the registry, which decides as it does for the CLI.
+
+Neither token has a CLI login behind it, so neither can be refreshed, and the token exchange
+refuses both (it requires a live login). The directory and registry accept them through
+`Issuer::verify_caller`: a token with a `sid` must belong to a live login, as before; one
+without must name an enabled account. Only lore-forge mints tokens without a `sid`, and it
+sends them only to `loreserver`.
 
 ## Service accounts and CI
 

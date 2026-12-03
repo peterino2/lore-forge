@@ -24,23 +24,26 @@ async fn app() -> App {
 
 /// An app whose sign-in providers live under `provider_base`, reading the fake loreserver.
 async fn app_with(provider_base: Option<&str>) -> App {
-    let (grpc, content) = crate::fake_lore::start("author-id").await;
-    build(provider_base, forge_lore::reader::Lore::new(&grpc, &content).unwrap()).await
+    let (grpc, content, registry) = crate::fake_lore::start("author-id").await;
+    build_with(provider_base, forge_lore::reader::Lore::new(&grpc, &content).unwrap(), Some(registry), |state| state).await
 }
 
+/// An app reading `lore`, which is not the fake.
 async fn build(provider_base: Option<&str>, lore: forge_lore::reader::Lore) -> App {
-    build_with(provider_base, lore, |state| state).await
+    build_with(provider_base, lore, None, |state| state).await
 }
 
 /// An app whose state `configure` adjusts, such as to offer downloads.
 async fn app_configured(configure: impl FnOnce(super::AppState) -> super::AppState) -> App {
-    let (grpc, content) = crate::fake_lore::start("author-id").await;
-    build_with(None, forge_lore::reader::Lore::new(&grpc, &content).unwrap(), configure).await
+    let (grpc, content, registry) = crate::fake_lore::start("author-id").await;
+    build_with(None, forge_lore::reader::Lore::new(&grpc, &content).unwrap(), Some(registry), configure).await
 }
 
+/// `registry`, when given, is the fake loreserver's, which is pointed at this app's registry.
 async fn build_with(
     provider_base: Option<&str>,
     lore: forge_lore::reader::Lore,
+    registry: Option<crate::fake_lore::Registry>,
     configure: impl FnOnce(super::AppState) -> super::AppState,
 ) -> App {
     let store = forge_store::testing::store().await;
@@ -53,6 +56,9 @@ async fn build_with(
         "lore-cli",
     );
     let issuer = Arc::new(Issuer::new(pool.clone(), keys, config));
+    if let Some(registry) = registry {
+        assert!(registry.set(forge_lore::Directory::new(pool.clone(), issuer.clone())).is_ok());
+    }
     let mut oauth = forge_id::oauth::OAuth::new(pool.clone(), secret);
     if let Some(base) = provider_base {
         oauth = oauth.with_test_base(base);
@@ -321,7 +327,7 @@ async fn every_page_renders_without_inline_script_or_style() {
     assert_eq!(reply.location(), "/studio?ok=created");
     forge_access::repos::register(app.pool(), &alice_id(&app).await, &crate::fake_lore::REPO, "studio/game").await.unwrap();
     for path in [
-        "/", "/alice", "/studio", "/studio/game", "/studio/game/access", "/orgs", "/orgs/studio/members",
+        "/", "/new", "/new?owner=studio", "/alice", "/studio", "/studio/game", "/studio/game/access", "/orgs", "/orgs/studio/members",
         "/orgs/studio/teams", "/orgs/studio/settings", "/orgs/studio/service-accounts", "/settings",
         "/settings/sessions", "/settings/providers", "/settings/tokens", "/settings/service-accounts", "/admin",
         "/admin/invites", "/admin/repos", "/admin/audit", "/admin/settings", "/admin/providers", "/licenses", "/device",
@@ -339,6 +345,62 @@ async fn every_page_renders_without_inline_script_or_style() {
 
 async fn alice_id(app: &App) -> String {
     forge_id::users::find_by_username(app.pool(), "alice").await.unwrap().unwrap().id
+}
+
+#[tokio::test]
+async fn repositories_are_created_from_the_web_ui_through_the_registry() {
+    use forge_access::repos;
+    let app = app().await;
+    let owner = app.set_up().await;
+    app.create_user(&owner, "bob").await;
+    app.post("/orgs", &owner, &[("name", "studio"), ("display_name", "Studio")]).await;
+    app.post("/orgs/studio/members", &owner, &[("username", "bob"), ("role", "member")]).await;
+    let alice = alice_id(&app).await;
+
+    let form = app.get("/new?owner=studio", &owner).await;
+    assert_eq!(form.status, StatusCode::OK);
+    assert!(form.body.contains(r#"<option value="alice">"#), "{}", form.body);
+    assert!(form.body.contains(r#"<option value="studio" selected>"#), "{}", form.body);
+
+    // Only the fake loreserver's call to the registry records the repository, so this shows
+    // the registry took the token lore-forge minted for the create.
+    let made = app.post("/new", &owner, &[("owner", "alice"), ("name", "demo"), ("branch", "")]).await;
+    assert_eq!(made.location(), "/alice/demo?ok=created", "{}", made.body);
+    let demo = repos::find_by_name(app.pool(), "alice", "demo").await.unwrap().unwrap();
+    assert_eq!(forge_access::resolve(app.pool(), &alice, &demo.id).await.unwrap(), forge_access::Preset::Owner.actions());
+    let made = app.post("/new", &owner, &[("owner", "studio"), ("name", "Game_2"), ("branch", "trunk")]).await;
+    assert_eq!(made.location(), "/studio/Game_2?ok=created", "{}", made.body);
+
+    let refusals: [(&[(&str, &str)], &str); 5] = [
+        (&[("owner", "alice"), ("name", "DEMO"), ("branch", "main")], "alice/DEMO already exists"),
+        (&[("owner", "alice"), ("name", ".hidden"), ("branch", "main")], "may not start with"),
+        (&[("owner", "alice"), ("name", "x"), ("branch", "a b")], "branch names"),
+        (&[("owner", "nobody"), ("name", "x"), ("branch", "main")], "no user or organisation"),
+        (&[("owner", "alice"), ("name", "broken"), ("branch", "main")], "could not create alice/broken"),
+    ];
+    for (pairs, expected) in refusals {
+        let reply = app.post("/new", &owner, pairs).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{pairs:?}");
+        assert!(reply.body.contains(expected), "{pairs:?}: {}", reply.body);
+    }
+    // loreserver failed after the registry recorded it, so the name is free again.
+    assert!(repos::find_by_name(app.pool(), "alice", "broken").await.unwrap().is_none());
+
+    // Bob may create only in his own namespace: studio's members may not by default.
+    let bob = app.sign_in("bob", "a long password").await;
+    let form = app.get("/new", &bob).await;
+    assert!(form.body.contains(r#"<option value="bob""#) && !form.body.contains(r#"value="studio""#), "{}", form.body);
+    for owner in ["alice", "studio"] {
+        let reply = app.post("/new", &bob, &[("owner", owner), ("name", "mine"), ("branch", "main")]).await;
+        assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(reply.body.contains("you may not do this"), "{}", reply.body);
+    }
+    let made = app.post("/new", &bob, &[("owner", "bob"), ("name", "mine"), ("branch", "main")]).await;
+    assert_eq!(made.location(), "/bob/mine?ok=created", "{}", made.body);
+
+    // The form needs its CSRF token.
+    let forged = app.post_form("/new", &bob, &[("owner", "bob"), ("name", "forged")]).await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -731,6 +793,7 @@ async fn downloads_page_without_builds() {
     let page = app.get("/download", &cookies).await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("No desktop builds are published"), "{}", page.body);
+    assert!(page.body.contains(r#"href="https://git.peterino.com/peterino/lore-forge""#), "{}", page.body);
     assert_eq!(app.get("/downloads/x.zip", &cookies).await.status, StatusCode::NOT_FOUND);
     // The nav and the home page lead to it.
     assert!(page.body.contains("href=\"/download\""));

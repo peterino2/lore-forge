@@ -1,6 +1,10 @@
 //! A small in-process stand-in for `loreserver`'s read side, for the repository browser's
 //! tests: the revision, repository and thin client gRPC services, and the HTTP content route.
-//! Every call must carry the reader's headers for repository [`REPO`], or it is refused.
+//! Every read must carry the reader's headers for repository [`REPO`], or it is refused.
+//!
+//! `RepositoryCreate` does what loreserver v0.14.0 does with lore-forge as its registry: it
+//! calls `RepositoryRegister` with the caller's `authorization` header and stops if that
+//! fails. A name ending in `/broken` then fails as if storing it had, after registering.
 //!
 //! The repository holds three revisions:
 //!
@@ -11,7 +15,11 @@
 //! ```
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::OnceLock;
 
 use forge_lore::proto::lore::model::v1 as model;
 use forge_lore::proto::lore::repository::v1 as repository;
@@ -108,10 +116,16 @@ fn start_sig(start: Option<&[u8]>, branch: Option<&[u8]>) -> Result<[u8; 32], St
     }
 }
 
+/// The registry the fake asks before creating a repository, set once the app's issuer exists.
+pub type Registry = Arc<OnceLock<forge_lore::Directory>>;
+
 /// The fake. `author` is the user ID recorded on every revision.
 #[derive(Clone)]
 pub struct FakeLore {
     pub author: String,
+    registry: Registry,
+    /// The names of the repositories created.
+    created: Arc<Mutex<BTreeSet<String>>>,
 }
 
 #[tonic::async_trait]
@@ -166,8 +180,42 @@ impl revision::revision_service_server::RevisionService for FakeLore {
 
 #[tonic::async_trait]
 impl repository::repository_service_server::RepositoryService for FakeLore {
-    async fn repository_create(&self, _: Request<repository::RepositoryCreateRequest>) -> Result<Response<repository::RepositoryCreateResponse>, Status> {
-        Err(Status::unimplemented("fake"))
+    async fn repository_create(&self, request: Request<repository::RepositoryCreateRequest>) -> Result<Response<repository::RepositoryCreateResponse>, Status> {
+        use forge_lore::proto::repository_registry_service_server::RepositoryRegistryService;
+        let authorization = request.metadata().get("authorization").cloned();
+        let message = request.into_inner();
+        if message.id.len() != 16 || message.id.iter().all(|byte| *byte == 0) {
+            return Err(Status::invalid_argument("Repository id must not be zero"));
+        }
+        if message.default_branch_name.is_empty() {
+            return Err(Status::invalid_argument("Invalid branch name"));
+        }
+        if self.created.lock().unwrap().contains(&message.name) {
+            return Err(Status::already_exists(format!("Repository {} already exist", message.name)));
+        }
+        let registry = self.registry.get().ok_or_else(|| Status::internal("no registry"))?;
+        let mut register = Request::new(forge_lore::proto::RepositoryRegisterRequest { id: message.id.clone(), name: message.name.clone() });
+        if let Some(authorization) = authorization {
+            register.metadata_mut().insert("authorization", authorization);
+        }
+        registry.repository_register(register).await.map_err(|status| match status.code() {
+            // As loreserver reports it.
+            tonic::Code::NotFound => Status::failed_precondition("A required Auth entity was not found"),
+            _ => status,
+        })?;
+        if message.name.ends_with("/broken") {
+            return Err(Status::internal("Failed to store metadata"));
+        }
+        self.created.lock().unwrap().insert(message.name.clone());
+        Ok(Response::new(repository::RepositoryCreateResponse {
+            repository: Some(model::Repository {
+                id: message.id,
+                name: message.name,
+                default_branch_id: message.default_branch_id,
+                default_branch_name: message.default_branch_name,
+                ..Default::default()
+            }),
+        }))
     }
     async fn repository_delete(&self, _: Request<repository::RepositoryDeleteRequest>) -> Result<Response<repository::RepositoryDeleteResponse>, Status> {
         Err(Status::unimplemented("fake"))
@@ -222,7 +270,7 @@ impl thin::thin_client_service_server::ThinClientService for FakeLore {
         let before: BTreeMap<_, _> = from.files.iter().copied().collect();
         let after: BTreeMap<_, _> = to.files.iter().copied().collect();
         let mut changes = Vec::new();
-        for path in before.keys().chain(after.keys()).collect::<std::collections::BTreeSet<_>>() {
+        for path in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
             let (action, old, new) = match (before.get(path), after.get(path)) {
                 (None, Some(&new)) => (thin::Action::Add, None, Some(new)),
                 (Some(&old), None) => (thin::Action::Delete, Some(old), None),
@@ -296,14 +344,16 @@ impl thin::thin_client_service_server::ThinClientService for FakeLore {
     }
 }
 
-/// Starts the fake on two local ports, returning the gRPC and HTTP base URLs.
-pub async fn start(author: &str) -> (String, String) {
+/// Starts the fake on two local ports, returning the gRPC and HTTP base URLs and the registry
+/// to set before creating repositories.
+pub async fn start(author: &str) -> (String, String, Registry) {
     use axum::extract::Path;
     use axum::http::HeaderMap;
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
 
-    let fake = FakeLore { author: author.to_owned() };
+    let registry = Registry::default();
+    let fake = FakeLore { author: author.to_owned(), registry: registry.clone(), created: Arc::default() };
     let grpc = tonic::service::Routes::new(revision::revision_service_server::RevisionServiceServer::new(fake.clone()))
         .add_service(repository::repository_service_server::RepositoryServiceServer::new(fake.clone()))
         .add_service(thin::thin_client_service_server::ThinClientServiceServer::new(fake))
@@ -331,5 +381,5 @@ pub async fn start(author: &str) -> (String, String) {
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         url
     };
-    (serve(grpc).await, serve(content).await)
+    (serve(grpc).await, serve(content).await, registry)
 }

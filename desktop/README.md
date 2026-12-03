@@ -13,6 +13,8 @@ On first run the window asks which Lore server you work on (for example
 `lore.example.com`), signs you in through the forge in your browser, and lists the
 repositories you can clone. Nothing needs configuring first.
 
+![The desktop client syncing a workspace: download speed and time left, file progress, and the FILES, GRAPH, TREE, CHANGES and LOCKS tabs](../docs/screenshots/desktop-client.png)
+
 ## Build and run
 
 You need Zig 0.17.1 and Rust. On macOS you also need the Xcode Command Line Tools. From this

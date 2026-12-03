@@ -2,7 +2,7 @@
 
 Status: built for phase 1: namespaces, organisations, members, teams, grants and their pages,
 the registry rules, service accounts. GitHub and Discord mapping is not. Last updated
-2026-11-25.
+2026-12-03.
 
 ## Namespaces
 
@@ -45,7 +45,10 @@ For **list**, lore-forge returns the repositories the caller has any grant on, w
 actions held on each.
 
 So `lore repository create lore://host/studio/game` works from the CLI and is subject to the
-same rules as creating a repository in the web UI.
+same rules as creating a repository in the web UI. The web UI's `/new` page goes through the
+same path: it asks `loreserver` to create the repository as the user, and `loreserver` asks
+the registry (see [web-ui.md](web-ui.md#acting-as-the-user)). Its owner list offers the
+user's own namespace and the organisations where they are an owner or members may create.
 
 ### Who may create what
 

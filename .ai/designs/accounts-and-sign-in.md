@@ -3,11 +3,6 @@
 Status: built. Provider sign-in is tested against an in-process fake provider
 only; no real GitHub, Discord or Google app has been used yet. Last updated 2026-11-25.
 
-The account system follows **piki**, the owner's Go project (`../piki`). Piki's
-`agents/data-auth-services.md` maps its auth code; the schema is in
-`internal/db/migrations/` (`013_oauth.sql`, `016_google_sso_sessions.sql`). Where this document
-says "as in piki", that is the behaviour to match.
-
 ## Principles
 
 - **The lore-forge account is the identity.** GitHub, Discord and Google are ways to sign in
@@ -17,8 +12,6 @@ says "as in piki", that is the behaviour to match.
 - **`loreserver` never sees credentials.** It trusts tokens that lore-forge signs.
 
 ## Getting an account
-
-As in piki:
 
 - **First run:** `/setup` creates the instance owner with a username and password. It is only
   available while no user exists.
@@ -45,8 +38,6 @@ further attempts for that username until the window passes. The limit resets on 
 
 ### Provider sign-in
 
-As in piki:
-
 - **Existing accounts only.** A provider can sign a person in only after they linked it from
   their profile while signed in.
 - **Explicit linking, never by email.** A link is keyed by `(provider, subject id)`. Sign-ins
@@ -68,19 +59,17 @@ Protocol notes:
 - Google is OpenID Connect with PKCE and a per-flow nonce; identity comes from the ID token.
   The ID token's signature is not checked: it arrives directly from Google's token endpoint
   over TLS, which OpenID Connect allows. Its issuer, audience, expiry and nonce are checked.
-- Discord's flow uses no PKCE, as in piki.
+- Discord's flow uses no PKCE.
 - A flow expires after 10 minutes and is consumed with a single conditional update, so a
   state value works once.
 - Unlinking is refused when the provider is the account's last sign-in method and it has no
   password.
 
-**Assumed, not verified:** the providers' endpoints and response shapes are taken from piki
-and the providers' documentation. Tests run the whole flow against a fake provider served
+**Assumed, not verified:** the providers' endpoints and response shapes are taken from the
+providers' documentation. Tests run the whole flow against a fake provider served
 in-process; the first real sign-in will confirm them.
 
 ### Provider configuration
-
-As in piki:
 
 - The owner enters each provider's client ID and secret in the settings UI and enables it.
 - The settings page shows the exact callback URL to register with the provider.
@@ -93,12 +82,10 @@ As in piki:
 
 **Dropped for now (owner, 2026-11-25).** Passwords and provider sign-in cover a self-hosted
 studio, and passkeys would bring WebAuthn code and the UI's first script. If they return, the
-design is piki's: optional, registered from the settings while signed in, usernameless sign-in
+planned design is: optional, registered from the settings while signed in, usernameless sign-in
 with user verification, only the public key stored.
 
 ## Sessions
-
-As in piki:
 
 - A session token is random; only its hash is stored.
 - Cookies are `HttpOnly`, `Secure` in production and `SameSite=Lax`. Unsafe methods require a
@@ -140,7 +127,7 @@ Repository and organisation permissions are in
 
 ## API tokens
 
-As in piki, a user can create named API tokens, stored as SHA-256 hashes, with scopes and an
+A user can create named API tokens, stored as SHA-256 hashes, with scopes and an
 optional expiry. The secret starts with `lf_` and is shown once. Two scopes:
 
 - `api`: lore-forge's JSON API under `/api/v1` (`Authorization: Bearer`);
@@ -174,6 +161,6 @@ without rewriting history, and the CLI still shows names.
 ## Open questions
 
 - Whether an invite may be redeemed directly with a provider, creating an account that never
-  has a password. Piki does not allow this; the design currently matches piki.
+  has a password. The design currently does not allow it.
 - Whether usernames can be changed. The identity decision above allows it as far as Lore
   history is concerned; it still depends on namespace renames (see [namespaces-and-access.md](namespaces-and-access.md)).

@@ -10,12 +10,12 @@ repository data**; that is entirely in `loreserver`.
 
 ## SQLite
 
-The owner chose SQLite, matching piki.
+The owner chose SQLite.
 
 - **One binary, one data directory.** Running an instance means one process and one directory
   to back up, alongside `loreserver`'s own storage.
 - **Write-ahead logging** so readers do not block the single writer.
-- **Numbered SQL migrations** applied at startup, as in piki.
+- **Numbered SQL migrations** applied at startup.
 - **No high availability.** One instance, one database file. This fits the assumed audience of
   a single self-hosted studio or community.
 
@@ -35,8 +35,8 @@ compile-time `query!` macros, which need a live database or a committed `.sqlx` 
 `sqlx-cli` on every schema change. sqlx 0.9 refuses SQL built at runtime, so every query is a
 static string. Moving to the macros later is a mechanical change.
 
-Before 0.1.0, migrations may be edited in place rather than followed by new ones, as piki does
-before its first release. `0002_accounts.sql` was added as a new migration anyway, so
+Before 0.1.0, migrations may be edited in place rather than followed by new ones.
+`0002_accounts.sql` was added as a new migration anyway, so
 deployments already started from `run/` keep their data.
 
 ## Data directory
@@ -58,8 +58,8 @@ One 32-byte key, supplied through the environment (`LORE_FORGE_SECRET_KEY`), a f
 The key is not stored in the data directory. A deployment from `deploy/` keeps it in
 `/etc/lore-forge/secret.key` (root only). `scripts/start.sh` keeps it in `run/secret.key`
 (mode 600), next to the data directory `run/forge-data/` rather than inside it, and tells the
-operator to back it up separately. As in piki, losing it means provider secrets must
-be re-entered; here it also means new signing keys, which invalidates outstanding tokens and
+operator to back it up separately. Losing it means re-entering the provider
+secrets and making new signing keys, which invalidates outstanding tokens and
 requires `loreserver` to pick up the new keys.
 
 Stored only as hashes, never recoverable: passwords, session tokens, refresh tokens, API
@@ -67,7 +67,7 @@ tokens, device codes, invite-flow state.
 
 ## Tables (phase 1)
 
-### Accounts — following piki
+### Accounts
 
 | Table | Holds |
 | --- | --- |

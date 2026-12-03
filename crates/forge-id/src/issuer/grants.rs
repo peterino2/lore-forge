@@ -19,7 +19,8 @@ use crate::crypto;
 use crate::users;
 use crate::users::User;
 
-/// Lifetime of [`Issuer::browse_token`] tokens. Each page view mints its own.
+/// Lifetime of [`Issuer::browse_token`] and [`Issuer::create_token`] tokens. Each page view
+/// or create mints its own.
 const BROWSE_TOKEN_SECS: i64 = 60;
 
 const JWT_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:jwt";
@@ -112,7 +113,7 @@ impl Issuer {
         .await?;
         tx.commit().await?;
         let scope = form.get("scope")?.unwrap_or_default();
-        let access_token = self.mint(&user, &login_id, scope, expires, None);
+        let access_token = self.mint(&user, Some(&login_id), scope, expires, None);
         Ok(json!({
             "access_token": access_token,
             "token_type": "Bearer",
@@ -183,7 +184,7 @@ impl Issuer {
     ) -> serde_json::Value {
         let now = forge_store::now();
         let lifetime = self.config.lifetimes.login_token_secs;
-        let access_token = self.mint(user, login_id, scope, now + lifetime, None);
+        let access_token = self.mint(user, Some(login_id), scope, now + lifetime, None);
         let mut response = json!({
             "access_token": access_token,
             "token_type": "Bearer",
@@ -340,9 +341,8 @@ impl Issuer {
             resource_id: format!("urc-{repo_id}"),
             permission: actions.names().into_iter().map(str::to_owned).collect(),
         }];
-        let sid = subject.sid.as_deref().unwrap_or_default();
         let scope = subject.scope.as_deref().unwrap_or_default();
-        let token = self.mint(&user, sid, scope, expires, Some(resources));
+        let token = self.mint(&user, subject.sid.as_deref(), scope, expires, Some(resources));
         Ok(json!({
             "access_token": token,
             "issued_token_type": ACCESS_TOKEN_TYPE,
@@ -360,7 +360,15 @@ impl Issuer {
             return Ok(None);
         }
         let resources = vec![ResourceGrant { resource_id: format!("urc-{repo_id}"), permission: vec!["read".to_owned()] }];
-        Ok(Some(self.mint(user, "", "", forge_store::now() + BROWSE_TOKEN_SECS, Some(resources))))
+        Ok(Some(self.mint(user, None, "", forge_store::now() + BROWSE_TOKEN_SECS, Some(resources))))
+    }
+
+    /// A token for lore-forge's own pages to create a repository in `loreserver` as `user`:
+    /// a login token, as the CLI sends for `lore repository create`, valid for a minute.
+    /// `loreserver` forwards it to the registry, which decides whether the user may create the
+    /// repository. No CLI login backs it, so it cannot be refreshed or exchanged.
+    pub fn create_token(&self, user: &User) -> String {
+        self.mint(user, None, "", forge_store::now() + BROWSE_TOKEN_SECS, None)
     }
 
     /// The revocation endpoint (RFC 7009). Revoking a refresh token, or any token of a login,

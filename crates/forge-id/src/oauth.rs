@@ -1,4 +1,4 @@
-//! Sign-in through GitHub, Discord and Google, as in piki.
+//! Sign-in through GitHub, Discord and Google.
 //!
 //! - A provider signs a person in only to an account that linked it while signed in. Links
 //!   are keyed by `(provider, subject id)` and never matched by email or username.
@@ -360,7 +360,7 @@ impl OAuth {
                 ("code_challenge", &challenge),
                 ("code_challenge_method", "S256"),
             ]),
-            // As in piki, Discord's flow uses no PKCE.
+            // Discord's flow uses no PKCE.
             Provider::Discord => pairs.extend([("response_type", "code"), ("scope", "identify")]),
             Provider::Google => pairs.extend([
                 ("response_type", "code"),

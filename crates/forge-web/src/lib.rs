@@ -137,6 +137,7 @@ pub fn router(state: AppState) -> Router {
     use pages::auth;
     use pages::browse;
     use pages::downloads;
+    use pages::new_repo;
     use pages::orgs;
     use pages::repos;
     use pages::service_accounts as sa;
@@ -199,6 +200,8 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/keys/rotate", post(admin::rotate_key))
         .route("/admin/providers", get(admin::providers))
         .route("/admin/providers/{provider}", post(admin::save_provider))
+        // Repositories.
+        .route("/new", get(new_repo::form).post(new_repo::create))
         // Organisations.
         .route("/orgs", get(orgs::list).post(orgs::create))
         .route("/orgs/{org}", get(orgs::org_root))

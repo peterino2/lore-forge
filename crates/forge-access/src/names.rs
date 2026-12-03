@@ -20,6 +20,8 @@ pub enum NameError {
     NotOwnerSlashName,
     #[error("repository names may contain only letters, digits, '-', '_' and '.', and may not start with '.'")]
     RepositoryCharacters,
+    #[error("branch names are '/'-separated parts of letters, digits, '-', '_' and '.', none empty or starting with '.', at most 100 characters in all")]
+    BranchCharacters,
 }
 
 /// Checks a username or organisation name. They share one table and the top level of the
@@ -51,6 +53,15 @@ fn check_repository_segment(segment: &str) -> Result<(), NameError> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
     if valid { Ok(()) } else { Err(NameError::RepositoryCharacters) }
+}
+
+/// Checks a branch name lore-forge gives Lore, such as a new repository's default branch.
+/// Lore itself takes any name that is not a 32-digit ID; this is stricter, so the name is
+/// safe in paths and on every platform: `/`-separated segments under the rule for
+/// repository names, 100 characters at most.
+pub fn check_branch_name(name: &str) -> Result<(), NameError> {
+    let valid = name.len() <= 100 && name.split('/').all(|segment| check_repository_segment(segment).is_ok());
+    if valid { Ok(()) } else { Err(NameError::BranchCharacters) }
 }
 
 /// Splits a Lore repository name into its owner and repository parts, checking both.
@@ -87,5 +98,17 @@ mod tests {
         assert_eq!(split_repository_name("a/b/c"), Err(NameError::NotOwnerSlashName));
         assert_eq!(split_repository_name("studio/.git"), Err(NameError::RepositoryCharacters));
         assert_eq!(split_repository_name("studio/"), Err(NameError::RepositoryCharacters));
+    }
+
+    #[test]
+    fn branch_names() {
+        assert!(check_branch_name("main").is_ok());
+        assert!(check_branch_name("release/1.0").is_ok());
+        assert_eq!(check_branch_name(""), Err(NameError::BranchCharacters));
+        assert_eq!(check_branch_name("a//b"), Err(NameError::BranchCharacters));
+        assert_eq!(check_branch_name("/main"), Err(NameError::BranchCharacters));
+        assert_eq!(check_branch_name(".hidden"), Err(NameError::BranchCharacters));
+        assert_eq!(check_branch_name("a b"), Err(NameError::BranchCharacters));
+        assert_eq!(check_branch_name(&"a".repeat(101)), Err(NameError::BranchCharacters));
     }
 }
