@@ -115,7 +115,7 @@ Built in phase 1:
 | `/<owner>/<repo>/revision/<signature>` | One revision and its diffs |
 | `/<owner>/<repo>/access` | Grants, for holders of the `admin` action |
 | `/licenses` | Third-party licences |
-| `/download`, `/downloads/<file>` | The desktop client's archives, signed in only (owner, 2026-11-27): the files in `LORE_FORGE_DOWNLOADS_DIR` with size and SHA-256, served only by plain name and known type (`.tar.gz`, `.zip`, `SHA256SUMS`); the page links to the source at git.peterino.com |
+| `/download`, `/downloads/<file>` | The desktop client's archives, signed in only (owner, 2026-11-27): the files in `LORE_FORGE_DOWNLOADS_DIR` with size and SHA-256, served only by plain name and known type (`.tar.gz`, `.zip`, `SHA256SUMS`); the page links to the source on GitHub (github.com/peterino2/lore-forge) |
 | `/api/v1/user`, `/api/v1/repos` | JSON API, API tokens with the `api` scope |
 
 Planned:

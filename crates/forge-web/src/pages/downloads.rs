@@ -129,7 +129,7 @@ fn size(bytes: u64) -> String {
 }
 
 /// Where the desktop client's source lives, linked from its page.
-const SOURCE_URL: &str = "https://git.peterino.com/peterino/lore-forge";
+const SOURCE_URL: &str = "https://github.com/peterino2/lore-forge";
 
 pub async fn page_handler(State(state): State<AppState>, viewer: Viewer) -> Response {
     let listing = match state.downloads() {
@@ -166,7 +166,7 @@ pub async fn page_handler(State(state): State<AppState>, viewer: Viewer) -> Resp
         }))
         (panel("Source", html! {
             p.muted { "The desktop client is part of lore-forge. Its source, issues and build instructions:" }
-            div.actions { a.btn href=(SOURCE_URL) rel="noopener" { "lore-forge on git.peterino.com" } }
+            div.actions { a.btn href=(SOURCE_URL) rel="noopener" { "lore-forge on GitHub" } }
         }))
     })
 }

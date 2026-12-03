@@ -793,7 +793,7 @@ async fn downloads_page_without_builds() {
     let page = app.get("/download", &cookies).await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("No desktop builds are published"), "{}", page.body);
-    assert!(page.body.contains(r#"href="https://git.peterino.com/peterino/lore-forge""#), "{}", page.body);
+    assert!(page.body.contains(r#"href="https://github.com/peterino2/lore-forge""#), "{}", page.body);
     assert_eq!(app.get("/downloads/x.zip", &cookies).await.status, StatusCode::NOT_FOUND);
     // The nav and the home page lead to it.
     assert!(page.body.contains("href=\"/download\""));
